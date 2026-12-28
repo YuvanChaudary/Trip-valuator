@@ -446,6 +446,51 @@
           ></textarea>
         </div>
 
+        <!-- Receipt / Bill Photo Upload Zone -->
+        <div>
+          <label class="block text-xs font-semibold text-[#0F172A] mb-1.5">Receipt / Bill Photo</label>
+          <input
+            id="expReceiptInput"
+            type="file"
+            accept="image/*"
+            capture="environment"
+            class="hidden"
+          />
+
+          <!-- Thumbnail Preview (shown when a photo exists or is selected) -->
+          <div id="receiptPreviewBox" class="hidden items-center justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-slate-50 p-2.5 mb-2">
+            <div class="flex items-center gap-3 min-w-0">
+              <img
+                id="receiptThumbImg"
+                src=""
+                alt="Selected receipt thumbnail"
+                class="h-14 w-14 shrink-0 rounded-lg border border-[#E2E8F0] bg-white object-cover"
+              />
+              <div class="min-w-0">
+                <p id="receiptPreviewName" class="truncate text-xs font-semibold text-[#0F172A]">Receipt attached</p>
+                <p id="receiptPreviewHint" class="text-[11px] text-[#64748B]">Tap below to replace</p>
+              </div>
+            </div>
+            <button
+              id="removeReceiptBtn"
+              type="button"
+              class="inline-flex min-h-[38px] shrink-0 items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 text-xs font-semibold text-red-600 transition hover:bg-red-50 active:scale-[0.98]"
+            >
+              <i data-lucide="x" class="h-3.5 w-3.5"></i>
+              <span>Remove Photo</span>
+            </button>
+          </div>
+
+          <label
+            for="expReceiptInput"
+            id="receiptUploadDropzone"
+            class="flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-4 py-2.5 text-xs font-semibold text-[#2563EB] transition hover:border-[#2563EB] hover:bg-blue-50/50 active:scale-[0.99]"
+          >
+            <i data-lucide="camera" class="h-4 w-4"></i>
+            <span id="receiptUploadLabel">Take photo or choose bill</span>
+          </label>
+        </div>
+
         <div class="space-y-2.5 pt-2">
           <button
             id="saveExpenseBtn"
@@ -495,21 +540,42 @@
     </div>
   </div>
 
-  <!-- MODAL 3: View Bill / Receipt Preview -->
-  <div id="receiptModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 backdrop-blur-[2px] p-4">
-    <div class="w-full max-w-md rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-xl">
-      <div class="flex items-center justify-between pb-3 border-b border-[#E2E8F0]">
-        <div class="min-w-0 pr-2">
-          <h2 id="receiptModalTitle" class="truncate text-sm font-bold text-[#0F172A]">Receipt</h2>
-          <p id="receiptModalMeta" class="text-xs text-[#64748B]"></p>
-        </div>
-        <button type="button" data-close-modal="receiptModal" class="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl text-[#64748B] hover:bg-slate-100">
+  <!-- MODAL 3: Full-Screen Receipt Image Lightbox -->
+  <div id="receiptModal" class="fixed inset-0 z-50 hidden flex-col bg-slate-950/95 backdrop-blur-sm">
+    <div class="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3 text-white">
+      <div class="min-w-0 flex-1">
+        <h2 id="receiptModalTitle" class="truncate text-sm font-bold text-white">Receipt</h2>
+        <p id="receiptModalMeta" class="truncate text-xs text-slate-300"></p>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <a
+          id="receiptOpenOriginalLink"
+          href="#"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3 text-xs font-semibold text-white transition hover:bg-white/20"
+        >
+          <i data-lucide="external-link" class="h-3.5 w-3.5"></i>
+          <span>Open Original</span>
+        </a>
+        <button
+          type="button"
+          data-close-modal="receiptModal"
+          aria-label="Close receipt lightbox"
+          class="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl bg-white/10 text-white transition hover:bg-white/20"
+        >
           <i data-lucide="x" class="h-5 w-5"></i>
         </button>
       </div>
-      <div class="mt-3 overflow-hidden rounded-xl border border-[#E2E8F0] bg-slate-50">
-        <img id="receiptPreviewImg" src="" alt="Expense receipt" class="max-h-[65vh] w-full object-contain" />
-      </div>
+    </div>
+
+    <div id="receiptLightboxBody" class="relative flex flex-1 items-center justify-center overflow-auto p-4">
+      <img
+        id="receiptPreviewImg"
+        src=""
+        alt="Expense receipt"
+        class="max-h-full max-w-full rounded-lg object-contain shadow-2xl"
+      />
     </div>
   </div>
 
@@ -592,6 +658,10 @@
       isLoadingExpenses: true,
       expensesError: null,
       editingExpenseId: null,
+      existingReceiptPath: null,
+      pendingReceiptFile: null,
+      pendingReceiptPreviewUrl: null,
+      removeExistingReceipt: false,
       isMutatingExpense: false,
       tripInfo: [
         {
@@ -703,9 +773,13 @@
       const toast = document.getElementById("toast");
       const toastMsg = document.getElementById("toastMessage");
       toastMsg.textContent = msg;
-      toastMsg.className = variant === "error"
-        ? "rounded-full bg-red-600 px-4 py-2 text-xs font-medium text-white shadow-lg"
-        : "rounded-full bg-[#0F172A] px-4 py-2 text-xs font-medium text-white shadow-lg";
+      if (variant === "error") {
+        toastMsg.className = "rounded-full bg-red-600 px-4 py-2 text-xs font-medium text-white shadow-lg";
+      } else if (variant === "warning") {
+        toastMsg.className = "rounded-full bg-amber-600 px-4 py-2 text-xs font-medium text-white shadow-lg";
+      } else {
+        toastMsg.className = "rounded-full bg-[#0F172A] px-4 py-2 text-xs font-medium text-white shadow-lg";
+      }
 
       toast.classList.remove("opacity-0", "-translate-y-1");
       toast.classList.add("opacity-100", "translate-y-0");
@@ -713,7 +787,92 @@
       toastTimer = setTimeout(() => {
         toast.classList.remove("opacity-100", "translate-y-0");
         toast.classList.add("opacity-0", "-translate-y-1");
-      }, variant === "error" ? 3500 : 2200);
+      }, variant === "error" || variant === "warning" ? 3800 : 2200);
+    }
+
+    // =========================================================================
+    // Client-Side Image Compression & Supabase Storage Helpers
+    // =========================================================================
+    async function compressImage(file, maxWidth = 1280, quality = 0.75) {
+      let source = null;
+      let width = 0;
+      let height = 0;
+      let revokeUrl = null;
+
+      try {
+        if (typeof createImageBitmap === "function") {
+          source = await createImageBitmap(file);
+          width = source.width;
+          height = source.height;
+        } else {
+          const objectUrl = URL.createObjectURL(file);
+          revokeUrl = objectUrl;
+          source = await new Promise((resolve, reject) => {
+            const img = new Image();
+            img.onload = () => resolve(img);
+            img.onerror = () => reject(new Error("Could not decode selected image."));
+            img.src = objectUrl;
+          });
+          width = source.naturalWidth || source.width;
+          height = source.naturalHeight || source.height;
+        }
+
+        if (!width || !height) {
+          throw new Error("Invalid image dimensions.");
+        }
+
+        if (width > maxWidth) {
+          height = Math.round((height * maxWidth) / width);
+          width = maxWidth;
+        }
+
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(source, 0, 0, width, height);
+
+        const blob = await new Promise((resolve, reject) => {
+          canvas.toBlob(
+            (result) => (result ? resolve(result) : reject(new Error("Image compression failed."))),
+            "image/jpeg",
+            quality
+          );
+        });
+
+        return blob;
+      } finally {
+        if (source && typeof source.close === "function") {
+          source.close();
+        }
+        if (revokeUrl) {
+          URL.revokeObjectURL(revokeUrl);
+        }
+      }
+    }
+
+    async function uploadCompressedReceipt(expenseId, file) {
+      const jpegBlob = await compressImage(file, 1280, 0.75);
+      const storagePath = `trip/${expenseId}/${Date.now()}.jpg`;
+      const { error } = await db.storage
+        .from("receipts")
+        .upload(storagePath, jpegBlob, {
+          contentType: "image/jpeg",
+          upsert: false
+        });
+      if (error) throw error;
+      return storagePath;
+    }
+
+    async function removeStorageReceipt(path) {
+      if (!path || !db) return { error: null };
+      const { error } = await db.storage.from("receipts").remove([path]);
+      if (error) {
+        console.warn("Storage remove warning:", error);
+      }
+      return { error };
     }
 
     // =========================================================================
@@ -812,9 +971,36 @@
 
       try {
         if (isEdit) {
+          const oldReceiptPath = state.existingReceiptPath;
+          let nextReceiptPath = oldReceiptPath;
+          let receiptWarning = null;
+
+          if (state.pendingReceiptFile) {
+            setExpenseFormLoading(true, "Uploading receipt...");
+            try {
+              const uploadedPath = await uploadCompressedReceipt(state.editingExpenseId, state.pendingReceiptFile);
+              nextReceiptPath = uploadedPath;
+              if (oldReceiptPath) {
+                await removeStorageReceipt(oldReceiptPath);
+              }
+            } catch (uploadErr) {
+              console.error("Receipt upload failed:", uploadErr);
+              receiptWarning = uploadErr?.message || "Receipt upload failed";
+            }
+          } else if (state.removeExistingReceipt && oldReceiptPath) {
+            await removeStorageReceipt(oldReceiptPath);
+            nextReceiptPath = null;
+          }
+
+          setExpenseFormLoading(true, "Updating...");
+          const updatePayload = {
+            ...payload,
+            receipt_path: nextReceiptPath
+          };
+
           const { data, error } = await db
             .from("expenses")
-            .update(payload)
+            .update(updatePayload)
             .eq("id", state.editingExpenseId)
             .select()
             .single();
@@ -824,19 +1010,51 @@
           if (idx !== -1 && data) {
             state.expenses[idx] = data;
           }
-          showToast("Expense updated");
+          if (receiptWarning) {
+            showToast(`Expense updated, but receipt upload failed: ${receiptWarning}`, "warning");
+          } else {
+            showToast("Expense updated");
+          }
         } else {
-          const { data, error } = await db
+          const { data: inserted, error } = await db
             .from("expenses")
             .insert([payload])
             .select()
             .single();
 
           if (error) throw error;
-          if (data) {
-            state.expenses.unshift(data);
+          let savedRow = inserted;
+          if (savedRow) {
+            state.expenses.unshift(savedRow);
           }
-          showToast("Expense saved");
+
+          if (savedRow && state.pendingReceiptFile) {
+            setExpenseFormLoading(true, "Uploading receipt...");
+            try {
+              const storagePath = await uploadCompressedReceipt(savedRow.id, state.pendingReceiptFile);
+              const { data: updatedRow, error: patchErr } = await db
+                .from("expenses")
+                .update({ receipt_path: storagePath })
+                .eq("id", savedRow.id)
+                .select()
+                .single();
+
+              if (patchErr) throw patchErr;
+              if (updatedRow) {
+                const idx = state.expenses.findIndex(item => item.id === savedRow.id);
+                if (idx !== -1) state.expenses[idx] = updatedRow;
+              }
+              showToast("Expense & receipt saved");
+            } catch (uploadErr) {
+              console.error("Receipt upload failed after insert:", uploadErr);
+              showToast(
+                "Expense saved, but receipt upload failed: " + (uploadErr?.message || "Unknown error"),
+                "warning"
+              );
+            }
+          } else {
+            showToast("Expense saved");
+          }
         }
 
         sortExpensesDesc();
@@ -865,6 +1083,10 @@
 
       setExpenseFormLoading(true, "Deleting...");
       try {
+        if (target?.receipt_path) {
+          await removeStorageReceipt(target.receipt_path);
+        }
+
         const { error } = await db
           .from("expenses")
           .delete()
@@ -1242,6 +1464,53 @@
       });
     }
 
+    function clearPendingReceiptPreview() {
+      if (state.pendingReceiptPreviewUrl) {
+        URL.revokeObjectURL(state.pendingReceiptPreviewUrl);
+        state.pendingReceiptPreviewUrl = null;
+      }
+      state.pendingReceiptFile = null;
+      const input = document.getElementById("expReceiptInput");
+      if (input) input.value = "";
+    }
+
+    function renderReceiptPreviewUI() {
+      const box = document.getElementById("receiptPreviewBox");
+      const thumb = document.getElementById("receiptThumbImg");
+      const nameEl = document.getElementById("receiptPreviewName");
+      const hintEl = document.getElementById("receiptPreviewHint");
+      const uploadLabel = document.getElementById("receiptUploadLabel");
+
+      let previewSrc = null;
+      let labelText = "";
+      let hintText = "";
+
+      if (state.pendingReceiptFile && state.pendingReceiptPreviewUrl) {
+        previewSrc = state.pendingReceiptPreviewUrl;
+        const sizeKb = Math.max(1, Math.round(state.pendingReceiptFile.size / 1024));
+        labelText = state.pendingReceiptFile.name || "New receipt photo";
+        hintText = `Selected (${sizeKb} KB) • Compressed to JPEG on save`;
+      } else if (!state.removeExistingReceipt && state.existingReceiptPath) {
+        previewSrc = getReceiptPublicUrl(state.existingReceiptPath);
+        labelText = "Saved receipt photo";
+        hintText = "Tap below to replace or remove";
+      }
+
+      if (previewSrc) {
+        thumb.src = previewSrc;
+        nameEl.textContent = labelText;
+        hintEl.textContent = hintText;
+        box.classList.remove("hidden");
+        box.classList.add("flex");
+        uploadLabel.textContent = "Replace photo";
+      } else {
+        thumb.src = "";
+        box.classList.add("hidden");
+        box.classList.remove("flex");
+        uploadLabel.textContent = "Take photo or choose bill";
+      }
+    }
+
     function closeBottomSheet() {
       const backdrop = document.getElementById("addItemModal");
       const panel = document.getElementById("addItemSheetPanel");
@@ -1254,12 +1523,19 @@
         backdrop.classList.add("hidden");
         backdrop.classList.remove("flex");
         state.editingExpenseId = null;
+        state.existingReceiptPath = null;
+        state.removeExistingReceipt = false;
+        clearPendingReceiptPreview();
+        renderReceiptPreviewUI();
       }, 250);
     }
 
     function openExpenseSheet(expense = null) {
       const isEdit = Boolean(expense);
       state.editingExpenseId = isEdit ? expense.id : null;
+      state.existingReceiptPath = isEdit ? (expense.receipt_path || null) : null;
+      state.removeExistingReceipt = false;
+      clearPendingReceiptPreview();
 
       document.getElementById("addModalTitle").textContent = isEdit ? "Edit Expense" : "Log Expense";
       document.getElementById("addModalSubtitle").textContent = isEdit
@@ -1291,6 +1567,7 @@
         document.getElementById("expSpentAt").value = toLocalDateTimeInputValue(new Date());
       }
 
+      renderReceiptPreviewUI();
       setExpenseFormLoading(false);
       openBottomSheet();
     }
@@ -1404,6 +1681,7 @@
         document.getElementById("receiptModalMeta").textContent =
           `${formatINR(exp.amount)} • ${exp.payment_mode || "UPI"} • ${formatDateTime(exp.spent_at || exp.created_at)}`;
         document.getElementById("receiptPreviewImg").src = receiptUrl;
+        document.getElementById("receiptOpenOriginalLink").href = receiptUrl;
         openModal("receiptModal");
         return;
       }
@@ -1455,6 +1733,28 @@
       }
     });
 
+    // Receipt file selection & removal inside Bottom Sheet
+    document.getElementById("expReceiptInput").addEventListener("change", (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      if (!file.type.startsWith("image/")) {
+        showToast("Please select an image file", "error");
+        e.target.value = "";
+        return;
+      }
+      clearPendingReceiptPreview();
+      state.pendingReceiptFile = file;
+      state.pendingReceiptPreviewUrl = URL.createObjectURL(file);
+      state.removeExistingReceipt = false;
+      renderReceiptPreviewUI();
+    });
+
+    document.getElementById("removeReceiptBtn").addEventListener("click", () => {
+      clearPendingReceiptPreview();
+      state.removeExistingReceipt = true;
+      renderReceiptPreviewUI();
+    });
+
     // Expense Add / Edit / Delete
     document.getElementById("addExpenseForm").addEventListener("submit", handleSaveExpense);
     document.getElementById("deleteExpenseBtn").addEventListener("click", handleDeleteExpense);
@@ -1486,7 +1786,9 @@
 
     ["budgetModal", "addItemModal", "receiptModal"].forEach(modalId => {
       document.getElementById(modalId).addEventListener("click", (e) => {
-        if (e.target.id === modalId) closeModal(modalId);
+        if (e.target.id === modalId || e.target.id === "receiptLightboxBody") {
+          closeModal(modalId);
+        }
       });
     });
 
