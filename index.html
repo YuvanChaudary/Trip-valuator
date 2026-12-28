@@ -1,0 +1,1511 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="theme-color" content="#F8FAFC" />
+  <title>TripLedger — Trip Expense &amp; Itinerary Tracker</title>
+
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'sans-serif'],
+          },
+          colors: {
+            canvas: '#F8FAFC',
+            ink: '#0F172A',
+            muted: '#64748B',
+            line: '#E2E8F0',
+            brand: '#2563EB',
+          }
+        }
+      }
+    };
+  </script>
+
+  <!-- Inter Font -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Lucide Icons via CDN -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <!-- Supabase JS v2 via CDN (ready for Step 2) -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+  <style>
+    body {
+      background-color: #F8FAFC;
+      color: #0F172A;
+      -webkit-tap-highlight-color: transparent;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Hide scrollbar on horizontal chip rail while keeping smooth touch scroll */
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+
+    /* Safe-area support for floating action button & bottom sheets */
+    .fab-safe {
+      bottom: calc(1.25rem + env(safe-area-inset-bottom, 0px));
+    }
+    .sheet-safe {
+      padding-bottom: calc(1.25rem + env(safe-area-inset-bottom, 0px));
+    }
+
+    /* Smooth slide-up bottom sheet transitions */
+    .sheet-backdrop {
+      transition: opacity 220ms ease-out;
+    }
+    .sheet-panel {
+      transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease-out;
+    }
+  </style>
+</head>
+<body class="min-h-screen bg-[#F8FAFC] text-[#0F172A] antialiased">
+
+  <!-- App Shell Container -->
+  <div class="mx-auto min-h-screen w-full max-w-md flex flex-col pb-24">
+
+    <!-- Sticky Top Header -->
+    <header class="sticky top-0 z-30 bg-[#F8FAFC]/90 backdrop-blur-md border-b border-[#E2E8F0]">
+      <div class="flex items-center justify-between px-4 py-2.5">
+        <div class="flex items-center gap-2.5">
+          <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-[#2563EB] text-white shadow-sm">
+            <i data-lucide="wallet" class="h-5 w-5"></i>
+          </div>
+          <div>
+            <h1 class="text-base font-bold tracking-tight text-[#0F172A] leading-tight">TripLedger</h1>
+            <p class="text-[11px] font-medium text-[#64748B] leading-tight">Live Trip Tracker</p>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-1.5">
+          <button
+            id="exportCsvBtn"
+            type="button"
+            title="Export CSV"
+            aria-label="Export CSV"
+            class="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-3 text-xs font-medium text-[#64748B] shadow-sm transition hover:bg-slate-50 hover:text-[#0F172A] active:scale-[0.98]"
+          >
+            <i data-lucide="download" class="h-4 w-4"></i>
+            <span class="hidden sm:inline">CSV</span>
+          </button>
+
+          <button
+            id="editBudgetBtn"
+            type="button"
+            title="Edit Trip Budget"
+            aria-label="Edit Trip Budget"
+            class="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[#E2E8F0] bg-white text-[#64748B] shadow-sm transition hover:bg-slate-50 hover:text-[#0F172A] active:scale-[0.98]"
+          >
+            <i data-lucide="settings" class="h-4 w-4"></i>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 px-4 pt-4 space-y-4">
+
+      <!-- Top Summary Area -->
+      <section aria-label="Trip Spend Summary" class="space-y-3">
+        <!-- 2 Side-by-Side Summary Cards -->
+        <div class="grid grid-cols-2 gap-3">
+          <div class="rounded-2xl border border-[#E2E8F0] bg-white p-3.5 shadow-sm">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-medium text-[#64748B]">Total Spent ₹</span>
+              <span class="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-blue-50 text-[#2563EB]">
+                <i data-lucide="indian-rupee" class="h-3.5 w-3.5"></i>
+              </span>
+            </div>
+            <p id="totalSpentValue" class="mt-2 text-2xl font-bold tracking-tight text-[#0F172A]">₹0</p>
+            <p id="totalCountLabel" class="mt-0.5 text-[11px] text-[#64748B]">0 entries logged</p>
+          </div>
+
+          <div class="rounded-2xl border border-[#E2E8F0] bg-white p-3.5 shadow-sm">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-medium text-[#64748B]">Today ₹</span>
+              <span class="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
+                <i data-lucide="calendar" class="h-3.5 w-3.5"></i>
+              </span>
+            </div>
+            <p id="todaySpentValue" class="mt-2 text-2xl font-bold tracking-tight text-[#0F172A]">₹0</p>
+            <p id="todayCountLabel" class="mt-0.5 text-[11px] text-[#64748B]">0 entries today</p>
+          </div>
+        </div>
+
+        <!-- Slim Budget Progress Bar Card -->
+        <div class="rounded-2xl border border-[#E2E8F0] bg-white px-4 py-3 shadow-sm">
+          <div class="flex items-center justify-between text-xs mb-2">
+            <div class="flex items-center gap-1.5">
+              <span class="font-semibold text-[#0F172A]">Budget</span>
+              <span id="budgetPercentLabel" class="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-[#2563EB]">0% used</span>
+            </div>
+            <span id="budgetRemainingLabel" class="font-medium text-[#64748B]">₹0 left</span>
+          </div>
+          <div class="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+            <div
+              id="budgetProgressBar"
+              class="h-full rounded-full bg-[#2563EB] transition-all duration-300"
+              style="width: 0%"
+            ></div>
+          </div>
+          <div class="mt-1.5 flex items-center justify-between text-[11px] text-[#64748B]">
+            <span id="budgetTotalLabel">Trip cap: ₹0</span>
+            <button
+              id="quickEditBudgetLink"
+              type="button"
+              class="font-medium text-[#2563EB] hover:underline py-0.5"
+            >
+              Adjust
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Segmented Tab Switcher -->
+      <div
+        role="tablist"
+        aria-label="Sections"
+        class="grid grid-cols-2 gap-1 rounded-2xl border border-[#E2E8F0] bg-white p-1 shadow-sm"
+      >
+        <button
+          id="tabExpenses"
+          type="button"
+          role="tab"
+          aria-selected="true"
+          class="min-h-[44px] flex items-center justify-center gap-2 rounded-xl bg-[#2563EB] px-3 text-sm font-semibold text-white shadow-sm transition"
+        >
+          <i data-lucide="receipt" class="h-4 w-4"></i>
+          <span>Expenses</span>
+        </button>
+        <button
+          id="tabTripInfo"
+          type="button"
+          role="tab"
+          aria-selected="false"
+          class="min-h-[44px] flex items-center justify-center gap-2 rounded-xl px-3 text-sm font-semibold text-[#64748B] transition hover:text-[#0F172A]"
+        >
+          <i data-lucide="compass" class="h-4 w-4"></i>
+          <span>Trip Info</span>
+        </button>
+      </div>
+
+      <!-- EXPENSES TAB PANEL -->
+      <section id="expensesPanel" aria-labelledby="tabExpenses" class="space-y-3">
+        <!-- Search Bar -->
+        <div class="relative">
+          <i data-lucide="search" class="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]"></i>
+          <input
+            id="expenseSearchInput"
+            type="search"
+            placeholder="Search title, place, paid by, mode..."
+            class="min-h-[44px] w-full rounded-xl border border-[#E2E8F0] bg-white pl-10 pr-10 text-sm text-[#0F172A] placeholder-[#64748B] shadow-sm focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-blue-500/15"
+          />
+          <button
+            id="clearSearchBtn"
+            type="button"
+            aria-label="Clear search"
+            class="hidden absolute right-1.5 top-1/2 -translate-y-1/2 h-9 w-9 items-center justify-center rounded-lg text-[#64748B] hover:bg-slate-100 hover:text-[#0F172A]"
+          >
+            <i data-lucide="x" class="h-4 w-4"></i>
+          </button>
+        </div>
+
+        <!-- Horizontal Scrollable Category Filter Chips -->
+        <div
+          id="categoryChipsContainer"
+          class="no-scrollbar flex items-center gap-2 overflow-x-auto pb-0.5"
+          aria-label="Filter by category"
+        >
+          <!-- Rendered by JS -->
+        </div>
+
+        <!-- Filtered Summary Bar -->
+        <div class="flex items-center justify-between px-0.5 text-xs text-[#64748B]">
+          <span id="filteredResultCount">Showing 0 expenses</span>
+          <span id="filteredTotalAmount" class="font-semibold text-[#0F172A]">₹0</span>
+        </div>
+
+        <!-- Vertical List of Expense Cards -->
+        <div id="expensesList" class="space-y-2.5">
+          <!-- Rendered by JS -->
+        </div>
+      </section>
+
+      <!-- TRIP INFO TAB PANEL -->
+      <section id="tripInfoPanel" aria-labelledby="tabTripInfo" class="hidden space-y-3">
+        <!-- Quick Filter / Count Header -->
+        <div class="flex items-center justify-between px-0.5 text-xs text-[#64748B]">
+          <span>PNRs, hotels, emergency contacts &amp; plans</span>
+          <span id="tripInfoCount" class="font-semibold text-[#0F172A]">0 items</span>
+        </div>
+
+        <!-- List of Trip Info Cards -->
+        <div id="tripInfoList" class="space-y-2.5">
+          <!-- Rendered by JS -->
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- Floating Thumb-Friendly "+" Button (anchored bottom-right within mobile frame, safe-area aware) -->
+  <div class="pointer-events-none fixed inset-x-0 bottom-0 z-30 mx-auto max-w-md">
+    <div class="flex justify-end px-4">
+      <button
+        id="fabAddBtn"
+        type="button"
+        aria-label="Add Expense or Trip Info"
+        class="pointer-events-auto fab-safe relative mb-0 inline-flex h-14 w-14 items-center justify-center rounded-full bg-[#2563EB] text-white shadow-lg shadow-blue-600/30 transition hover:bg-blue-700 active:scale-95"
+      >
+        <i data-lucide="plus" class="h-6 w-6"></i>
+      </button>
+    </div>
+  </div>
+
+  <!-- MODAL 1: Edit Trip Budget -->
+  <div id="budgetModal" class="fixed inset-0 z-50 hidden items-end sm:items-center justify-center bg-slate-900/40 backdrop-blur-[2px] p-0 sm:p-4">
+    <div class="sheet-safe w-full max-w-md rounded-t-3xl sm:rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-xl">
+      <div class="flex items-center justify-between pb-3 border-b border-[#E2E8F0]">
+        <div>
+          <h2 class="text-base font-bold text-[#0F172A]">Edit Trip Budget</h2>
+          <p class="text-xs text-[#64748B]">Set total spending limit in INR (₹)</p>
+        </div>
+        <button type="button" data-close-modal="budgetModal" class="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-[#64748B] hover:bg-slate-100">
+          <i data-lucide="x" class="h-5 w-5"></i>
+        </button>
+      </div>
+
+      <form id="budgetForm" class="mt-4 space-y-4">
+        <div>
+          <label for="budgetInput" class="block text-xs font-semibold text-[#0F172A] mb-1.5">Trip Budget (₹)</label>
+          <div class="relative">
+            <span class="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-semibold text-[#64748B]">₹</span>
+            <input
+              id="budgetInput"
+              type="number"
+              min="1"
+              step="1"
+              required
+              class="min-h-[44px] w-full rounded-xl border border-[#E2E8F0] bg-white pl-8 pr-4 text-base font-semibold text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-blue-500/15"
+            />
+          </div>
+        </div>
+
+        <div class="flex gap-2.5 pt-1">
+          <button
+            type="button"
+            data-close-modal="budgetModal"
+            class="min-h-[44px] flex-1 rounded-xl border border-[#E2E8F0] bg-white px-4 text-sm font-semibold text-[#64748B] hover:bg-slate-50"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            class="min-h-[44px] flex-1 rounded-xl bg-[#2563EB] px-4 text-sm font-semibold text-white shadow-sm hover:bg-blue-700"
+          >
+            Save Budget
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL 2: Slide-Up Bottom Sheet (Add / Edit Expense & Trip Info) -->
+  <div id="addItemModal" class="sheet-backdrop fixed inset-0 z-50 hidden opacity-0 items-end sm:items-center justify-center bg-slate-900/40 backdrop-blur-[2px] p-0 sm:p-4">
+    <div id="addItemSheetPanel" class="sheet-panel sheet-safe translate-y-full sm:translate-y-4 sm:opacity-0 max-h-[92vh] overflow-y-auto w-full max-w-md rounded-t-3xl sm:rounded-2xl border border-[#E2E8F0] bg-white px-5 pb-5 pt-3 shadow-xl">
+      <!-- Mobile drag handle -->
+      <div class="mx-auto mb-2.5 h-1.5 w-10 rounded-full bg-slate-200 sm:hidden"></div>
+
+      <div class="flex items-center justify-between pb-3 border-b border-[#E2E8F0]">
+        <div>
+          <h2 id="addModalTitle" class="text-base font-bold text-[#0F172A]">Log Expense</h2>
+          <p id="addModalSubtitle" class="text-xs text-[#64748B]">Saved to Supabase</p>
+        </div>
+        <button type="button" data-close-modal="addItemModal" class="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-[#64748B] hover:bg-slate-100">
+          <i data-lucide="x" class="h-5 w-5"></i>
+        </button>
+      </div>
+
+      <!-- Add / Edit Expense Form -->
+      <form id="addExpenseForm" class="mt-4 space-y-3.5">
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label for="expAmount" class="block text-xs font-semibold text-[#0F172A] mb-1">Amount (₹) <span class="text-red-500">*</span></label>
+            <div class="relative">
+              <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm font-semibold text-[#64748B]">₹</span>
+              <input
+                id="expAmount"
+                type="number"
+                inputmode="decimal"
+                min="0.01"
+                step="0.01"
+                required
+                placeholder="450"
+                class="min-h-[44px] w-full rounded-xl border border-[#E2E8F0] pl-7 pr-3 text-sm font-semibold text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-blue-500/15"
+              />
+            </div>
+          </div>
+          <div>
+            <label for="expCategory" class="block text-xs font-semibold text-[#0F172A] mb-1">Category</label>
+            <select id="expCategory" class="min-h-[44px] w-full rounded-xl border border-[#E2E8F0] bg-white px-3 text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-blue-500/15">
+              <option value="Food">Food</option>
+              <option value="Travel">Travel</option>
+              <option value="Stay">Stay</option>
+              <option value="Activities">Activities</option>
+              <option value="Shopping">Shopping</option>
+              <option value="Other">Other</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label for="expTitle" class="block text-xs font-semibold text-[#0F172A] mb-1">Title <span class="text-red-500">*</span></label>
+          <input
+            id="expTitle"
+            type="text"
+            required
+            placeholder="e.g., Filter Coffee & Masala Dosa"
+            class="min-h-[44px] w-full rounded-xl border border-[#E2E8F0] px-3 text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-blue-500/15"
+          />
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label for="expLocation" class="block text-xs font-semibold text-[#0F172A] mb-1">Location / Where</label>
+            <input
+              id="expLocation"
+              type="text"
+              placeholder="e.g., MG Road"
+              class="min-h-[44px] w-full rounded-xl border border-[#E2E8F0] px-3 text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-blue-500/15"
+            />
+          </div>
+          <div>
+            <label for="expMode" class="block text-xs font-semibold text-[#0F172A] mb-1">Payment Mode</label>
+            <select id="expMode" class="min-h-[44px] w-full rounded-xl border border-[#E2E8F0] bg-white px-3 text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-blue-500/15">
+              <option value="UPI">UPI</option>
+              <option value="Cash">Cash</option>
+              <option value="Card">Card</option>
+              <option value="Netbanking">Netbanking</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label for="expPaidBy" class="block text-xs font-semibold text-[#0F172A] mb-1">Paid By</label>
+            <input
+              id="expPaidBy"
+              type="text"
+              placeholder="Me"
+              value="Me"
+              class="min-h-[44px] w-full rounded-xl border border-[#E2E8F0] px-3 text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-blue-500/15"
+            />
+          </div>
+          <div>
+            <label for="expSpentAt" class="block text-xs font-semibold text-[#0F172A] mb-1">Date &amp; Time</label>
+            <input
+              id="expSpentAt"
+              type="datetime-local"
+              required
+              class="min-h-[44px] w-full rounded-xl border border-[#E2E8F0] px-2.5 text-xs text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-blue-500/15"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label for="expBillRef" class="block text-xs font-semibold text-[#0F172A] mb-1">Bill / UTR Reference</label>
+          <input
+            id="expBillRef"
+            type="text"
+            placeholder="e.g., UTR 436189021145 or Invoice #104"
+            class="min-h-[44px] w-full rounded-xl border border-[#E2E8F0] px-3 text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-blue-500/15"
+          />
+        </div>
+
+        <div>
+          <label for="expNotes" class="block text-xs font-semibold text-[#0F172A] mb-1">Notes</label>
+          <textarea
+            id="expNotes"
+            rows="2"
+            placeholder="Optional notes, split info, or item details..."
+            class="w-full rounded-xl border border-[#E2E8F0] p-3 text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-blue-500/15"
+          ></textarea>
+        </div>
+
+        <div class="space-y-2.5 pt-2">
+          <button
+            id="saveExpenseBtn"
+            type="submit"
+            class="min-h-[46px] w-full rounded-xl bg-[#2563EB] px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed"
+          >
+            Save Expense
+          </button>
+          <button
+            id="deleteExpenseBtn"
+            type="button"
+            class="hidden min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-red-200 bg-white px-4 text-sm font-semibold text-red-600 transition hover:bg-red-50 disabled:opacity-60"
+          >
+            <i data-lucide="trash-2" class="h-4 w-4"></i>
+            <span>Delete</span>
+          </button>
+        </div>
+      </form>
+
+      <!-- Add Trip Info Form -->
+      <form id="addTripInfoForm" class="hidden mt-4 space-y-3.5">
+        <div>
+          <label for="infoTag" class="block text-xs font-semibold text-[#0F172A] mb-1">Tag</label>
+          <select id="infoTag" class="min-h-[44px] w-full rounded-xl border border-[#E2E8F0] bg-white px-3 text-sm focus:border-[#2563EB] focus:outline-none">
+            <option value="PNR">PNR</option>
+            <option value="Hotel">Hotel</option>
+            <option value="Contact">Contact</option>
+            <option value="Itinerary">Itinerary</option>
+          </select>
+        </div>
+
+        <div>
+          <label for="infoTitle" class="block text-xs font-semibold text-[#0F172A] mb-1">Title</label>
+          <input id="infoTitle" type="text" required placeholder="e.g., Return Train 12628" class="min-h-[44px] w-full rounded-xl border border-[#E2E8F0] px-3 text-sm focus:border-[#2563EB] focus:outline-none" />
+        </div>
+
+        <div>
+          <label for="infoDetails" class="block text-xs font-semibold text-[#0F172A] mb-1">Details</label>
+          <textarea id="infoDetails" rows="3" required placeholder="PNR, room number, phone, check-in notes..." class="w-full rounded-xl border border-[#E2E8F0] p-3 text-sm focus:border-[#2563EB] focus:outline-none"></textarea>
+        </div>
+
+        <div class="flex gap-2.5 pt-2">
+          <button type="button" data-close-modal="addItemModal" class="min-h-[44px] flex-1 rounded-xl border border-[#E2E8F0] bg-white text-sm font-semibold text-[#64748B]">Cancel</button>
+          <button type="submit" class="min-h-[44px] flex-1 rounded-xl bg-[#2563EB] text-sm font-semibold text-white shadow-sm hover:bg-blue-700">Save Info</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL 3: View Bill / Receipt Preview -->
+  <div id="receiptModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 backdrop-blur-[2px] p-4">
+    <div class="w-full max-w-md rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-xl">
+      <div class="flex items-center justify-between pb-3 border-b border-[#E2E8F0]">
+        <div class="min-w-0 pr-2">
+          <h2 id="receiptModalTitle" class="truncate text-sm font-bold text-[#0F172A]">Receipt</h2>
+          <p id="receiptModalMeta" class="text-xs text-[#64748B]"></p>
+        </div>
+        <button type="button" data-close-modal="receiptModal" class="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl text-[#64748B] hover:bg-slate-100">
+          <i data-lucide="x" class="h-5 w-5"></i>
+        </button>
+      </div>
+      <div class="mt-3 overflow-hidden rounded-xl border border-[#E2E8F0] bg-slate-50">
+        <img id="receiptPreviewImg" src="" alt="Expense receipt" class="max-h-[65vh] w-full object-contain" />
+      </div>
+    </div>
+  </div>
+
+  <!-- Subtle Toast Notification -->
+  <div id="toast" class="pointer-events-none fixed left-1/2 top-16 z-[60] w-max max-w-[90vw] -translate-x-1/2 -translate-y-1 opacity-0 transition-all duration-200">
+    <div id="toastMessage" class="rounded-full bg-[#0F172A] px-4 py-2 text-xs font-medium text-white shadow-lg"></div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // Supabase Configuration
+    // =========================================================================
+    const SUPABASE_URL = "YOUR_SUPABASE_URL";
+    const SUPABASE_ANON_KEY = "YOUR_SUPABASE_ANON_KEY";
+
+    const isSupabaseConfigured =
+      /^https?:\/\//i.test(SUPABASE_URL) &&
+      typeof SUPABASE_ANON_KEY === "string" &&
+      SUPABASE_ANON_KEY.trim().length > 0 &&
+      SUPABASE_ANON_KEY !== "YOUR_SUPABASE_ANON_KEY";
+
+    const db =
+      window.supabase && isSupabaseConfigured
+        ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
+        : null;
+
+    // =========================================================================
+    // Constants & Persistent Budget
+    // =========================================================================
+    const CATEGORIES = ["All", "Food", "Travel", "Stay", "Activities", "Shopping", "Other"];
+    const BUDGET_STORAGE_KEY = "tripledger_budget";
+
+    function loadSavedBudget() {
+      try {
+        const raw = localStorage.getItem(BUDGET_STORAGE_KEY);
+        const parsed = Number(raw);
+        return Number.isFinite(parsed) && parsed > 0 ? parsed : 25000;
+      } catch (_) {
+        return 25000;
+      }
+    }
+
+    function saveBudgetToStorage(val) {
+      try {
+        localStorage.setItem(BUDGET_STORAGE_KEY, String(val));
+      } catch (_) {
+        // Ignore storage quota / private mode errors
+      }
+    }
+
+    function getLocalDatePrefix(dateInput = new Date()) {
+      const date = dateInput instanceof Date ? dateInput : new Date(dateInput);
+      if (Number.isNaN(date.getTime())) return "";
+      const y = date.getFullYear();
+      const m = String(date.getMonth() + 1).padStart(2, "0");
+      const d = String(date.getDate()).padStart(2, "0");
+      return `${y}-${m}-${d}`;
+    }
+
+    function toLocalDateTimeInputValue(dateInput) {
+      const d = dateInput ? new Date(dateInput) : new Date();
+      const valid = Number.isNaN(d.getTime()) ? new Date() : d;
+      const yyyy = valid.getFullYear();
+      const mm = String(valid.getMonth() + 1).padStart(2, "0");
+      const dd = String(valid.getDate()).padStart(2, "0");
+      const hh = String(valid.getHours()).padStart(2, "0");
+      const min = String(valid.getMinutes()).padStart(2, "0");
+      return `${yyyy}-${mm}-${dd}T${hh}:${min}`;
+    }
+
+    // =========================================================================
+    // Application State
+    // =========================================================================
+    const state = {
+      activeTab: "expenses", // "expenses" | "tripInfo"
+      selectedCategory: "All",
+      searchQuery: "",
+      budget: loadSavedBudget(),
+      expenses: [],
+      isLoadingExpenses: true,
+      expensesError: null,
+      editingExpenseId: null,
+      isMutatingExpense: false,
+      tripInfo: [
+        {
+          id: "info-1",
+          tag: "PNR",
+          title: "Shatabdi Express 12007 (MAS → SBC)",
+          details: "PNR: 4829104752 • Coach C4, Seats 21, 22, 23 (Window). Departs 06:00 AM from Chennai Central, arrives 10:50 AM.",
+          updatedAt: "2026-12-26T09:00:00"
+        },
+        {
+          id: "info-2",
+          tag: "Hotel",
+          title: "Zostel Coorg — Booking #ZST88412",
+          details: "Check-in: 1:00 PM (27 Dec) • Check-out: 10:00 AM (29 Dec). Includes breakfast & parking. Ask for Valley-view block.",
+          updatedAt: "2026-12-27T13:45:00"
+        },
+        {
+          id: "info-3",
+          tag: "Contact",
+          title: "Suresh (Innova Local Driver)",
+          details: "Phone: +91 98450 11223 • Vehicle: KA-12-AB-4490. Full-day sightseeing rate agreed at ₹2,800 including fuel.",
+          updatedAt: "2026-12-27T08:15:00"
+        },
+        {
+          id: "info-4",
+          tag: "Itinerary",
+          title: "Day 2 — Abbey Falls, Raja's Seat & Mandalpatti",
+          details: "07:30 AM Jeep pickup for Mandalpatti sunrise → 11:00 AM Abbey Falls → 01:30 PM Lunch at Raintree → 05:30 PM Sunset at Raja's Seat.",
+          updatedAt: `${getLocalDatePrefix()}T07:10:00`
+        }
+      ]
+    };
+
+    // =========================================================================
+    // Styling Maps & Formatting Helpers
+    // =========================================================================
+    const CATEGORY_STYLES = {
+      Food:       { badge: "bg-amber-50 text-amber-700 border-amber-200", icon: "utensils" },
+      Travel:     { badge: "bg-blue-50 text-blue-700 border-blue-200", icon: "car" },
+      Stay:       { badge: "bg-indigo-50 text-indigo-700 border-indigo-200", icon: "bed-double" },
+      Activities: { badge: "bg-emerald-50 text-emerald-700 border-emerald-200", icon: "sparkles" },
+      Shopping:   { badge: "bg-pink-50 text-pink-700 border-pink-200", icon: "shopping-bag" },
+      Other:      { badge: "bg-slate-100 text-slate-700 border-slate-200", icon: "tag" }
+    };
+
+    const TAG_STYLES = {
+      PNR:       { badge: "bg-blue-50 text-blue-700 border-blue-200", icon: "ticket" },
+      Hotel:     { badge: "bg-indigo-50 text-indigo-700 border-indigo-200", icon: "building-2" },
+      Contact:   { badge: "bg-emerald-50 text-emerald-700 border-emerald-200", icon: "phone" },
+      Itinerary: { badge: "bg-amber-50 text-amber-700 border-amber-200", icon: "map-pin" }
+    };
+
+    const PAYMENT_ICONS = {
+      UPI: "smartphone",
+      Cash: "banknote",
+      Card: "credit-card",
+      Netbanking: "landmark"
+    };
+
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function formatINR(amount) {
+      const num = Number(amount) || 0;
+      const hasDecimals = Math.round(num * 100) % 100 !== 0;
+      return "₹" + num.toLocaleString("en-IN", {
+        minimumFractionDigits: hasDecimals ? 2 : 0,
+        maximumFractionDigits: 2
+      });
+    }
+
+    function formatDateTime(isoStr) {
+      if (!isoStr) return "—";
+      const date = new Date(isoStr);
+      if (Number.isNaN(date.getTime())) return isoStr;
+      const isToday = getLocalDatePrefix(date) === getLocalDatePrefix(new Date());
+      const timePart = date.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true });
+      if (isToday) return `Today, ${timePart}`;
+      const datePart = date.toLocaleDateString("en-IN", { day: "2-digit", month: "short" });
+      return `${datePart}, ${timePart}`;
+    }
+
+    function getReceiptPublicUrl(receiptPath) {
+      if (!receiptPath) return null;
+      if (/^https?:\/\//i.test(receiptPath) || receiptPath.startsWith("data:")) {
+        return receiptPath;
+      }
+      if (!db) return null;
+      const { data } = db.storage.from("receipts").getPublicUrl(receiptPath);
+      return data ? data.publicUrl : null;
+    }
+
+    function sortExpensesDesc() {
+      state.expenses.sort((a, b) => {
+        const ta = new Date(a.spent_at || a.created_at || 0).getTime();
+        const tb = new Date(b.spent_at || b.created_at || 0).getTime();
+        return tb - ta;
+      });
+    }
+
+    let toastTimer = null;
+    function showToast(msg, variant = "default") {
+      const toast = document.getElementById("toast");
+      const toastMsg = document.getElementById("toastMessage");
+      toastMsg.textContent = msg;
+      toastMsg.className = variant === "error"
+        ? "rounded-full bg-red-600 px-4 py-2 text-xs font-medium text-white shadow-lg"
+        : "rounded-full bg-[#0F172A] px-4 py-2 text-xs font-medium text-white shadow-lg";
+
+      toast.classList.remove("opacity-0", "-translate-y-1");
+      toast.classList.add("opacity-100", "translate-y-0");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toast.classList.remove("opacity-100", "translate-y-0");
+        toast.classList.add("opacity-0", "-translate-y-1");
+      }, variant === "error" ? 3500 : 2200);
+    }
+
+    // =========================================================================
+    // Supabase CRUD (public.expenses)
+    // =========================================================================
+    async function fetchExpenses() {
+      state.isLoadingExpenses = true;
+      state.expensesError = null;
+      renderExpenses();
+
+      if (!db) {
+        state.isLoadingExpenses = false;
+        state.expensesError = "Supabase is not configured yet. Set SUPABASE_URL and SUPABASE_ANON_KEY in index.html.";
+        renderSummary();
+        renderExpenses();
+        showToast("Configure Supabase credentials to load expenses", "error");
+        return;
+      }
+
+      try {
+        const { data, error } = await db
+          .from("expenses")
+          .select("*")
+          .order("spent_at", { ascending: false });
+
+        if (error) throw error;
+        state.expenses = Array.isArray(data) ? data : [];
+        sortExpensesDesc();
+      } catch (err) {
+        console.error("Error fetching expenses:", err);
+        state.expensesError = err?.message || "Unable to fetch expenses from Supabase.";
+        showToast("Failed to load expenses: " + state.expensesError, "error");
+      } finally {
+        state.isLoadingExpenses = false;
+        renderSummary();
+        renderExpenses();
+      }
+    }
+
+    function setExpenseFormLoading(isLoading, actionLabel = "Saving...") {
+      state.isMutatingExpense = isLoading;
+      const saveBtn = document.getElementById("saveExpenseBtn");
+      const deleteBtn = document.getElementById("deleteExpenseBtn");
+      saveBtn.disabled = isLoading;
+      deleteBtn.disabled = isLoading;
+      saveBtn.textContent = isLoading ? actionLabel : "Save Expense";
+    }
+
+    async function handleSaveExpense(e) {
+      e.preventDefault();
+      if (state.isMutatingExpense) return;
+
+      if (!db) {
+        showToast("Configure SUPABASE_URL & SUPABASE_ANON_KEY first", "error");
+        return;
+      }
+
+      const amount = Number(document.getElementById("expAmount").value);
+      const title = document.getElementById("expTitle").value.trim();
+      const category = document.getElementById("expCategory").value || "Food";
+      const location = document.getElementById("expLocation").value.trim();
+      const paymentMode = document.getElementById("expMode").value || "UPI";
+      const paidBy = document.getElementById("expPaidBy").value.trim() || "Me";
+      const spentAtInput = document.getElementById("expSpentAt").value;
+      const billRef = document.getElementById("expBillRef").value.trim();
+      const notes = document.getElementById("expNotes").value.trim();
+
+      if (!Number.isFinite(amount) || amount <= 0) {
+        showToast("Enter a valid amount greater than ₹0", "error");
+        return;
+      }
+      if (!title) {
+        showToast("Title is required", "error");
+        return;
+      }
+
+      const parsedDate = spentAtInput ? new Date(spentAtInput) : new Date();
+      const spentAtIso = Number.isNaN(parsedDate.getTime())
+        ? new Date().toISOString()
+        : parsedDate.toISOString();
+
+      const payload = {
+        title,
+        amount: Number(amount.toFixed(2)),
+        category,
+        location: location || null,
+        payment_mode: paymentMode,
+        paid_by: paidBy,
+        bill_ref: billRef || null,
+        notes: notes || null,
+        spent_at: spentAtIso
+      };
+
+      const isEdit = Boolean(state.editingExpenseId);
+      setExpenseFormLoading(true, isEdit ? "Updating..." : "Saving...");
+
+      try {
+        if (isEdit) {
+          const { data, error } = await db
+            .from("expenses")
+            .update(payload)
+            .eq("id", state.editingExpenseId)
+            .select()
+            .single();
+
+          if (error) throw error;
+          const idx = state.expenses.findIndex(item => item.id === state.editingExpenseId);
+          if (idx !== -1 && data) {
+            state.expenses[idx] = data;
+          }
+          showToast("Expense updated");
+        } else {
+          const { data, error } = await db
+            .from("expenses")
+            .insert([payload])
+            .select()
+            .single();
+
+          if (error) throw error;
+          if (data) {
+            state.expenses.unshift(data);
+          }
+          showToast("Expense saved");
+        }
+
+        sortExpensesDesc();
+        renderSummary();
+        renderExpenses();
+        closeBottomSheet();
+      } catch (err) {
+        console.error("Error saving expense:", err);
+        showToast("Could not save expense: " + (err?.message || "Unknown error"), "error");
+      } finally {
+        setExpenseFormLoading(false);
+      }
+    }
+
+    async function handleDeleteExpense() {
+      if (state.isMutatingExpense || !state.editingExpenseId) return;
+      if (!db) {
+        showToast("Configure SUPABASE_URL & SUPABASE_ANON_KEY first", "error");
+        return;
+      }
+
+      const target = state.expenses.find(item => item.id === state.editingExpenseId);
+      const label = target ? `"${target.title}" (${formatINR(target.amount)})` : "this expense";
+      const confirmed = window.confirm(`Delete ${label}? This cannot be undone.`);
+      if (!confirmed) return;
+
+      setExpenseFormLoading(true, "Deleting...");
+      try {
+        const { error } = await db
+          .from("expenses")
+          .delete()
+          .eq("id", state.editingExpenseId);
+
+        if (error) throw error;
+        state.expenses = state.expenses.filter(item => item.id !== state.editingExpenseId);
+        renderSummary();
+        renderExpenses();
+        closeBottomSheet();
+        showToast("Expense deleted");
+      } catch (err) {
+        console.error("Error deleting expense:", err);
+        showToast("Failed to delete expense: " + (err?.message || "Unknown error"), "error");
+      } finally {
+        setExpenseFormLoading(false);
+      }
+    }
+
+    // =========================================================================
+    // Render Functions
+    // =========================================================================
+    function renderSummary() {
+      const todayPrefix = getLocalDatePrefix(new Date());
+      const totalSpent = state.expenses.reduce((sum, item) => sum + Number(item.amount || 0), 0);
+      const todayExpenses = state.expenses.filter(
+        item => getLocalDatePrefix(item.spent_at || item.created_at) === todayPrefix
+      );
+      const todaySpent = todayExpenses.reduce((sum, item) => sum + Number(item.amount || 0), 0);
+
+      document.getElementById("totalSpentValue").textContent = formatINR(totalSpent);
+      document.getElementById("totalCountLabel").textContent =
+        `${state.expenses.length} ${state.expenses.length === 1 ? "entry" : "entries"} logged`;
+
+      document.getElementById("todaySpentValue").textContent = formatINR(todaySpent);
+      document.getElementById("todayCountLabel").textContent =
+        `${todayExpenses.length} ${todayExpenses.length === 1 ? "entry" : "entries"} today`;
+
+      const budget = Math.max(1, Number(state.budget) || 1);
+      const rawPct = (totalSpent / budget) * 100;
+      const pctDisplay = Math.round(rawPct);
+      const clampedWidth = Math.min(100, Math.max(0, rawPct));
+      const remaining = budget - totalSpent;
+
+      const percentBadge = document.getElementById("budgetPercentLabel");
+      const remainingLabel = document.getElementById("budgetRemainingLabel");
+      const progressBar = document.getElementById("budgetProgressBar");
+
+      percentBadge.textContent = `${pctDisplay}% used`;
+      document.getElementById("budgetTotalLabel").textContent = `Trip cap: ${formatINR(budget)}`;
+      progressBar.style.width = `${clampedWidth}%`;
+
+      if (remaining < 0) {
+        remainingLabel.textContent = `${formatINR(Math.abs(remaining))} over`;
+        remainingLabel.className = "font-semibold text-red-600";
+        percentBadge.className = "rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-semibold text-red-600";
+        progressBar.className = "h-full rounded-full bg-red-500 transition-all duration-300";
+      } else if (rawPct >= 85) {
+        remainingLabel.textContent = `${formatINR(remaining)} left`;
+        remainingLabel.className = "font-semibold text-amber-600";
+        percentBadge.className = "rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700";
+        progressBar.className = "h-full rounded-full bg-amber-500 transition-all duration-300";
+      } else {
+        remainingLabel.textContent = `${formatINR(remaining)} left`;
+        remainingLabel.className = "font-medium text-[#64748B]";
+        percentBadge.className = "rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-[#2563EB]";
+        progressBar.className = "h-full rounded-full bg-[#2563EB] transition-all duration-300";
+      }
+    }
+
+    function renderCategoryChips() {
+      const container = document.getElementById("categoryChipsContainer");
+      container.innerHTML = CATEGORIES.map(cat => {
+        const isActive = state.selectedCategory === cat;
+        const activeClasses = isActive
+          ? "bg-[#2563EB] text-white border-[#2563EB] shadow-sm"
+          : "bg-white text-[#64748B] border-[#E2E8F0] hover:text-[#0F172A] hover:bg-slate-50";
+        return `
+          <button
+            type="button"
+            data-category="${escapeHtml(cat)}"
+            class="min-h-[44px] shrink-0 rounded-full border px-4 text-xs font-semibold transition active:scale-[0.97] ${activeClasses}"
+          >
+            ${escapeHtml(cat)}
+          </button>
+        `;
+      }).join("");
+    }
+
+    function getFilteredExpenses() {
+      const q = state.searchQuery.trim().toLowerCase();
+      return state.expenses.filter(item => {
+        const matchesCat = state.selectedCategory === "All" || item.category === state.selectedCategory;
+        if (!matchesCat) return false;
+        if (!q) return true;
+        const haystack = [
+          item.title,
+          item.location,
+          item.paid_by,
+          item.payment_mode,
+          item.category,
+          item.bill_ref,
+          item.notes
+        ]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase();
+        return haystack.includes(q);
+      });
+    }
+
+    function renderExpenses() {
+      const listEl = document.getElementById("expensesList");
+      const countEl = document.getElementById("filteredResultCount");
+      const sumEl = document.getElementById("filteredTotalAmount");
+
+      if (state.isLoadingExpenses) {
+        countEl.innerHTML = `
+          <span class="inline-flex items-center gap-1.5">
+            <span class="h-3 w-3 animate-spin rounded-full border-2 border-[#2563EB] border-t-transparent"></span>
+            <span>Loading expenses...</span>
+          </span>
+        `;
+        sumEl.textContent = "—";
+        listEl.innerHTML = [1, 2, 3].map(() => `
+          <div class="animate-pulse rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-sm">
+            <div class="flex items-start justify-between gap-3">
+              <div class="flex-1 space-y-2">
+                <div class="flex gap-2">
+                  <div class="h-5 w-16 rounded-full bg-slate-200"></div>
+                  <div class="h-5 w-14 rounded-full bg-slate-100"></div>
+                </div>
+                <div class="h-4 w-3/4 rounded bg-slate-200"></div>
+              </div>
+              <div class="h-5 w-16 rounded bg-slate-200"></div>
+            </div>
+            <div class="mt-3 pt-2.5 border-t border-slate-100 space-y-1.5">
+              <div class="h-3 w-1/2 rounded bg-slate-100"></div>
+              <div class="h-3 w-2/3 rounded bg-slate-100"></div>
+            </div>
+          </div>
+        `).join("");
+        return;
+      }
+
+      if (state.expensesError) {
+        countEl.textContent = "Could not load expenses";
+        sumEl.textContent = "—";
+        listEl.innerHTML = `
+          <div class="rounded-2xl border border-red-200 bg-white px-5 py-8 text-center shadow-sm">
+            <div class="mx-auto mb-2.5 flex h-11 w-11 items-center justify-center rounded-full bg-red-50 text-red-600">
+              <i data-lucide="alert-circle" class="h-5 w-5"></i>
+            </div>
+            <p class="text-sm font-semibold text-[#0F172A]">Failed to fetch expenses</p>
+            <p class="mt-1 text-xs text-[#64748B] break-words">${escapeHtml(state.expensesError)}</p>
+            <button
+              id="retryFetchExpensesBtn"
+              type="button"
+              class="mt-4 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#2563EB] px-4 text-xs font-semibold text-white shadow-sm hover:bg-blue-700"
+            >
+              <i data-lucide="refresh-cw" class="h-3.5 w-3.5"></i>
+              <span>Retry</span>
+            </button>
+          </div>
+        `;
+        lucide.createIcons();
+        return;
+      }
+
+      const filtered = getFilteredExpenses();
+      const filteredSum = filtered.reduce((sum, item) => sum + Number(item.amount || 0), 0);
+
+      countEl.textContent = `Showing ${filtered.length} ${filtered.length === 1 ? "expense" : "expenses"}`;
+      sumEl.textContent = formatINR(filteredSum);
+
+      if (filtered.length === 0) {
+        const hasAny = state.expenses.length > 0;
+        listEl.innerHTML = `
+          <div class="rounded-2xl border border-dashed border-[#E2E8F0] bg-white px-5 py-10 text-center">
+            <div class="mx-auto mb-2.5 flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-[#64748B]">
+              <i data-lucide="${hasAny ? "search-x" : "receipt"}" class="h-5 w-5"></i>
+            </div>
+            <p class="text-sm font-semibold text-[#0F172A]">${hasAny ? "No matching expenses" : "No expenses logged yet"}</p>
+            <p class="mt-1 text-xs text-[#64748B]">${hasAny ? "Try another search term or category filter." : "Tap the + button below to log your first rupee spent."}</p>
+          </div>
+        `;
+        lucide.createIcons();
+        return;
+      }
+
+      listEl.innerHTML = filtered.map(exp => {
+        const catStyle = CATEGORY_STYLES[exp.category] || CATEGORY_STYLES.Other;
+        const mode = exp.payment_mode || "UPI";
+        const modeIcon = PAYMENT_ICONS[mode] || "wallet";
+        const receiptUrl = getReceiptPublicUrl(exp.receipt_path);
+        const receiptBadge = receiptUrl
+          ? `
+            <button
+              type="button"
+              data-view-receipt="${escapeHtml(exp.id)}"
+              class="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-[#2563EB] transition hover:bg-blue-100 active:scale-[0.98]"
+            >
+              <i data-lucide="file-text" class="h-3.5 w-3.5"></i>
+              <span>View Bill</span>
+            </button>
+          `
+          : "";
+
+        const billRefBadge = exp.bill_ref
+          ? `<span class="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-[#64748B]">Ref: ${escapeHtml(exp.bill_ref)}</span>`
+          : "";
+
+        const notesLine = exp.notes
+          ? `<p class="mt-1.5 text-xs text-[#64748B] line-clamp-2">${escapeHtml(exp.notes)}</p>`
+          : "";
+
+        return `
+          <article
+            role="button"
+            tabindex="0"
+            data-edit-expense="${escapeHtml(exp.id)}"
+            aria-label="Edit ${escapeHtml(exp.title)}"
+            class="cursor-pointer rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-sm transition hover:border-blue-300 active:scale-[0.99]"
+          >
+            <div class="flex items-start justify-between gap-3">
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-1.5 mb-1.5">
+                  <span class="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${catStyle.badge}">
+                    <i data-lucide="${catStyle.icon}" class="h-3 w-3"></i>
+                    <span>${escapeHtml(exp.category || "Other")}</span>
+                  </span>
+                  <span class="inline-flex items-center gap-1 rounded-full border border-[#E2E8F0] bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-[#64748B]">
+                    <i data-lucide="${modeIcon}" class="h-3 w-3"></i>
+                    <span>${escapeHtml(mode)}</span>
+                  </span>
+                  ${billRefBadge}
+                </div>
+                <h3 class="text-sm font-semibold text-[#0F172A] leading-snug break-words">${escapeHtml(exp.title)}</h3>
+                ${notesLine}
+              </div>
+              <div class="shrink-0 text-right">
+                <p class="text-base font-bold text-[#0F172A]">${formatINR(exp.amount)}</p>
+              </div>
+            </div>
+
+            <div class="mt-3 flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-100 text-xs text-[#64748B]">
+              <div class="min-w-0 space-y-1">
+                <div class="flex items-center gap-1.5 truncate">
+                  <i data-lucide="map-pin" class="h-3.5 w-3.5 shrink-0 text-slate-400"></i>
+                  <span class="truncate">${escapeHtml(exp.location || "No location")}</span>
+                </div>
+                <div class="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px]">
+                  <span class="inline-flex items-center gap-1">
+                    <i data-lucide="clock" class="h-3 w-3 text-slate-400"></i>
+                    <span>${escapeHtml(formatDateTime(exp.spent_at || exp.created_at))}</span>
+                  </span>
+                  <span class="inline-flex items-center gap-1">
+                    <i data-lucide="user" class="h-3 w-3 text-slate-400"></i>
+                    <span>Paid by <strong class="font-semibold text-[#0F172A]">${escapeHtml(exp.paid_by || "Me")}</strong></span>
+                  </span>
+                </div>
+              </div>
+
+              ${receiptBadge}
+            </div>
+          </article>
+        `;
+      }).join("");
+
+      lucide.createIcons();
+    }
+
+    function renderTripInfo() {
+      document.getElementById("tripInfoCount").textContent =
+        `${state.tripInfo.length} ${state.tripInfo.length === 1 ? "item" : "items"}`;
+
+      const listEl = document.getElementById("tripInfoList");
+      if (state.tripInfo.length === 0) {
+        listEl.innerHTML = `
+          <div class="rounded-2xl border border-dashed border-[#E2E8F0] bg-white px-5 py-10 text-center">
+            <p class="text-sm font-semibold text-[#0F172A]">No trip info saved yet</p>
+            <p class="mt-1 text-xs text-[#64748B]">Tap + to save PNRs, hotels, contacts, or plans.</p>
+          </div>
+        `;
+        return;
+      }
+
+      listEl.innerHTML = state.tripInfo.map(info => {
+        const tagStyle = TAG_STYLES[info.tag] || TAG_STYLES.Itinerary;
+        return `
+          <article class="rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-sm">
+            <div class="flex items-center justify-between gap-2 mb-2">
+              <span class="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${tagStyle.badge}">
+                <i data-lucide="${tagStyle.icon}" class="h-3 w-3"></i>
+                <span>${escapeHtml(info.tag)}</span>
+              </span>
+              <span class="inline-flex items-center gap-1 text-[11px] text-[#64748B]">
+                <i data-lucide="clock" class="h-3 w-3 text-slate-400"></i>
+                <span>${escapeHtml(formatDateTime(info.updatedAt))}</span>
+              </span>
+            </div>
+            <h3 class="text-sm font-semibold text-[#0F172A] leading-snug">${escapeHtml(info.title)}</h3>
+            <p class="mt-1.5 text-xs leading-relaxed text-[#64748B] whitespace-pre-line">${escapeHtml(info.details)}</p>
+          </article>
+        `;
+      }).join("");
+
+      lucide.createIcons();
+    }
+
+    function setActiveTab(tab) {
+      state.activeTab = tab;
+      const isExpenses = tab === "expenses";
+
+      const tabExp = document.getElementById("tabExpenses");
+      const tabInfo = document.getElementById("tabTripInfo");
+      const expPanel = document.getElementById("expensesPanel");
+      const infoPanel = document.getElementById("tripInfoPanel");
+
+      tabExp.setAttribute("aria-selected", String(isExpenses));
+      tabInfo.setAttribute("aria-selected", String(!isExpenses));
+
+      if (isExpenses) {
+        tabExp.className = "min-h-[44px] flex items-center justify-center gap-2 rounded-xl bg-[#2563EB] px-3 text-sm font-semibold text-white shadow-sm transition";
+        tabInfo.className = "min-h-[44px] flex items-center justify-center gap-2 rounded-xl px-3 text-sm font-semibold text-[#64748B] transition hover:text-[#0F172A]";
+        expPanel.classList.remove("hidden");
+        infoPanel.classList.add("hidden");
+      } else {
+        tabInfo.className = "min-h-[44px] flex items-center justify-center gap-2 rounded-xl bg-[#2563EB] px-3 text-sm font-semibold text-white shadow-sm transition";
+        tabExp.className = "min-h-[44px] flex items-center justify-center gap-2 rounded-xl px-3 text-sm font-semibold text-[#64748B] transition hover:text-[#0F172A]";
+        infoPanel.classList.remove("hidden");
+        expPanel.classList.add("hidden");
+      }
+    }
+
+    // =========================================================================
+    // Modal & Slide-Up Bottom Sheet Helpers
+    // =========================================================================
+    function openModal(id) {
+      if (id === "addItemModal") {
+        openBottomSheet();
+        return;
+      }
+      const el = document.getElementById(id);
+      el.classList.remove("hidden");
+      el.classList.add("flex");
+      lucide.createIcons();
+    }
+
+    function closeModal(id) {
+      if (id === "addItemModal") {
+        closeBottomSheet();
+        return;
+      }
+      const el = document.getElementById(id);
+      el.classList.add("hidden");
+      el.classList.remove("flex");
+    }
+
+    let sheetCloseTimer = null;
+    function openBottomSheet() {
+      clearTimeout(sheetCloseTimer);
+      const backdrop = document.getElementById("addItemModal");
+      const panel = document.getElementById("addItemSheetPanel");
+
+      backdrop.classList.remove("hidden");
+      backdrop.classList.add("flex");
+      lucide.createIcons();
+
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          backdrop.classList.remove("opacity-0");
+          panel.classList.remove("translate-y-full", "sm:translate-y-4", "sm:opacity-0");
+        });
+      });
+    }
+
+    function closeBottomSheet() {
+      const backdrop = document.getElementById("addItemModal");
+      const panel = document.getElementById("addItemSheetPanel");
+
+      backdrop.classList.add("opacity-0");
+      panel.classList.add("translate-y-full", "sm:translate-y-4", "sm:opacity-0");
+
+      clearTimeout(sheetCloseTimer);
+      sheetCloseTimer = setTimeout(() => {
+        backdrop.classList.add("hidden");
+        backdrop.classList.remove("flex");
+        state.editingExpenseId = null;
+      }, 250);
+    }
+
+    function openExpenseSheet(expense = null) {
+      const isEdit = Boolean(expense);
+      state.editingExpenseId = isEdit ? expense.id : null;
+
+      document.getElementById("addModalTitle").textContent = isEdit ? "Edit Expense" : "Log Expense";
+      document.getElementById("addModalSubtitle").textContent = isEdit
+        ? "Update details or delete entry"
+        : "Saved live to Supabase";
+
+      document.getElementById("addExpenseForm").classList.remove("hidden");
+      document.getElementById("addTripInfoForm").classList.add("hidden");
+
+      const deleteBtn = document.getElementById("deleteExpenseBtn");
+      deleteBtn.classList.toggle("hidden", !isEdit);
+      deleteBtn.classList.toggle("inline-flex", isEdit);
+
+      if (isEdit) {
+        document.getElementById("expAmount").value = expense.amount ?? "";
+        document.getElementById("expCategory").value = expense.category || "Food";
+        document.getElementById("expTitle").value = expense.title || "";
+        document.getElementById("expLocation").value = expense.location || "";
+        document.getElementById("expMode").value = expense.payment_mode || "UPI";
+        document.getElementById("expPaidBy").value = expense.paid_by || "Me";
+        document.getElementById("expSpentAt").value = toLocalDateTimeInputValue(expense.spent_at || expense.created_at);
+        document.getElementById("expBillRef").value = expense.bill_ref || "";
+        document.getElementById("expNotes").value = expense.notes || "";
+      } else {
+        document.getElementById("addExpenseForm").reset();
+        document.getElementById("expCategory").value = "Food";
+        document.getElementById("expMode").value = "UPI";
+        document.getElementById("expPaidBy").value = "Me";
+        document.getElementById("expSpentAt").value = toLocalDateTimeInputValue(new Date());
+      }
+
+      setExpenseFormLoading(false);
+      openBottomSheet();
+    }
+
+    function openTripInfoSheet() {
+      state.editingExpenseId = null;
+      document.getElementById("addModalTitle").textContent = "Add Trip Info";
+      document.getElementById("addModalSubtitle").textContent = "Preview mode — saved locally";
+      document.getElementById("addExpenseForm").classList.add("hidden");
+      document.getElementById("addTripInfoForm").classList.remove("hidden");
+      openBottomSheet();
+    }
+
+    // =========================================================================
+    // CSV Export (Client-Side)
+    // =========================================================================
+    function exportExpensesCsv() {
+      const headers = [
+        "Title",
+        "Amount (INR)",
+        "Category",
+        "Location",
+        "Payment Mode",
+        "Paid By",
+        "Spent At",
+        "Bill / UTR Ref",
+        "Notes",
+        "Receipt Path"
+      ];
+      const rows = state.expenses.map(e => [
+        e.title,
+        e.amount,
+        e.category,
+        e.location || "",
+        e.payment_mode || "",
+        e.paid_by || "",
+        e.spent_at || e.created_at || "",
+        e.bill_ref || "",
+        e.notes || "",
+        e.receipt_path || ""
+      ]);
+      const csvContent = [headers, ...rows]
+        .map(row => row.map(cell => `"${String(cell ?? "").replace(/"/g, '""')}"`).join(","))
+        .join("\n");
+
+      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `tripledger-expenses-${getLocalDatePrefix()}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast("Exported expenses CSV");
+    }
+
+    // =========================================================================
+    // Event Listeners
+    // =========================================================================
+    document.getElementById("tabExpenses").addEventListener("click", () => setActiveTab("expenses"));
+    document.getElementById("tabTripInfo").addEventListener("click", () => setActiveTab("tripInfo"));
+
+    document.getElementById("categoryChipsContainer").addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-category]");
+      if (!btn) return;
+      state.selectedCategory = btn.getAttribute("data-category");
+      renderCategoryChips();
+      renderExpenses();
+    });
+
+    const searchInput = document.getElementById("expenseSearchInput");
+    const clearSearchBtn = document.getElementById("clearSearchBtn");
+    searchInput.addEventListener("input", (e) => {
+      state.searchQuery = e.target.value;
+      if (state.searchQuery.length > 0) {
+        clearSearchBtn.classList.remove("hidden");
+        clearSearchBtn.classList.add("flex");
+      } else {
+        clearSearchBtn.classList.add("hidden");
+        clearSearchBtn.classList.remove("flex");
+      }
+      renderExpenses();
+    });
+
+    clearSearchBtn.addEventListener("click", () => {
+      state.searchQuery = "";
+      searchInput.value = "";
+      clearSearchBtn.classList.add("hidden");
+      clearSearchBtn.classList.remove("flex");
+      renderExpenses();
+      searchInput.focus();
+    });
+
+    // Click delegation on Expenses List (Retry, View Bill, or Edit Expense)
+    document.getElementById("expensesList").addEventListener("click", (e) => {
+      if (e.target.closest("#retryFetchExpensesBtn")) {
+        fetchExpenses();
+        return;
+      }
+
+      const receiptBtn = e.target.closest("button[data-view-receipt]");
+      if (receiptBtn) {
+        e.stopPropagation();
+        const expId = receiptBtn.getAttribute("data-view-receipt");
+        const exp = state.expenses.find(item => item.id === expId);
+        const receiptUrl = exp ? getReceiptPublicUrl(exp.receipt_path) : null;
+        if (!exp || !receiptUrl) return;
+
+        document.getElementById("receiptModalTitle").textContent = exp.title;
+        document.getElementById("receiptModalMeta").textContent =
+          `${formatINR(exp.amount)} • ${exp.payment_mode || "UPI"} • ${formatDateTime(exp.spent_at || exp.created_at)}`;
+        document.getElementById("receiptPreviewImg").src = receiptUrl;
+        openModal("receiptModal");
+        return;
+      }
+
+      const card = e.target.closest("[data-edit-expense]");
+      if (card) {
+        const expId = card.getAttribute("data-edit-expense");
+        const exp = state.expenses.find(item => item.id === expId);
+        if (exp) openExpenseSheet(exp);
+      }
+    });
+
+    document.getElementById("expensesList").addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      const card = e.target.closest("[data-edit-expense]");
+      if (!card || e.target.closest("button[data-view-receipt]")) return;
+      e.preventDefault();
+      const expId = card.getAttribute("data-edit-expense");
+      const exp = state.expenses.find(item => item.id === expId);
+      if (exp) openExpenseSheet(exp);
+    });
+
+    // Budget Edit Modal
+    function openBudgetModal() {
+      document.getElementById("budgetInput").value = state.budget;
+      openModal("budgetModal");
+    }
+    document.getElementById("editBudgetBtn").addEventListener("click", openBudgetModal);
+    document.getElementById("quickEditBudgetLink").addEventListener("click", openBudgetModal);
+
+    document.getElementById("budgetForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const val = Number(document.getElementById("budgetInput").value);
+      if (Number.isFinite(val) && val > 0) {
+        state.budget = val;
+        saveBudgetToStorage(val);
+        renderSummary();
+        closeModal("budgetModal");
+        showToast(`Budget updated to ${formatINR(val)}`);
+      }
+    });
+
+    // FAB "+" Modal (adapts to active tab)
+    document.getElementById("fabAddBtn").addEventListener("click", () => {
+      if (state.activeTab === "expenses") {
+        openExpenseSheet(null);
+      } else {
+        openTripInfoSheet();
+      }
+    });
+
+    // Expense Add / Edit / Delete
+    document.getElementById("addExpenseForm").addEventListener("submit", handleSaveExpense);
+    document.getElementById("deleteExpenseBtn").addEventListener("click", handleDeleteExpense);
+
+    // Trip Info Add (local preview until wired)
+    document.getElementById("addTripInfoForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const newInfo = {
+        id: "info-" + Date.now(),
+        tag: document.getElementById("infoTag").value,
+        title: document.getElementById("infoTitle").value.trim(),
+        details: document.getElementById("infoDetails").value.trim(),
+        updatedAt: new Date().toISOString()
+      };
+      state.tripInfo.unshift(newInfo);
+      e.target.reset();
+      renderTripInfo();
+      closeBottomSheet();
+      showToast("Trip info saved");
+    });
+
+    // Export CSV
+    document.getElementById("exportCsvBtn").addEventListener("click", exportExpensesCsv);
+
+    // Close modals via close buttons, backdrop click, or Escape key
+    document.querySelectorAll("[data-close-modal]").forEach(btn => {
+      btn.addEventListener("click", () => closeModal(btn.getAttribute("data-close-modal")));
+    });
+
+    ["budgetModal", "addItemModal", "receiptModal"].forEach(modalId => {
+      document.getElementById(modalId).addEventListener("click", (e) => {
+        if (e.target.id === modalId) closeModal(modalId);
+      });
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      ["addItemModal", "budgetModal", "receiptModal"].forEach(modalId => {
+        const el = document.getElementById(modalId);
+        if (el && !el.classList.contains("hidden")) closeModal(modalId);
+      });
+    });
+
+    // =========================================================================
+    // Initial Render & Live Fetch
+    // =========================================================================
+    renderSummary();
+    renderCategoryChips();
+    renderTripInfo();
+    lucide.createIcons();
+    fetchExpenses();
+  </script>
+</body>
+</html>
