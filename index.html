@@ -36,6 +36,9 @@
   <!-- Lucide Icons via CDN -->
   <script src="https://unpkg.com/lucide@latest"></script>
 
+  <!-- Supabase JS v2 via CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
   <style>
     body {
       background-color: #F8FAFC;
@@ -93,7 +96,7 @@
           </div>
           <div>
             <h1 class="text-base font-bold tracking-tight text-[#0F172A] leading-tight">TripLedger</h1>
-            <p class="text-[11px] font-medium text-[#64748B] leading-tight">On-Device Trip Tracker</p>
+            <p id="syncStatusLabel" class="text-[11px] font-medium text-[#64748B] leading-tight">Connecting...</p>
           </div>
         </div>
 
@@ -653,7 +656,7 @@
       <div class="flex items-center justify-between pb-3 border-b border-[#E2E8F0]">
         <div>
           <h2 class="text-base font-bold text-[#0F172A]">JSON Backup &amp; Restore</h2>
-          <p class="text-xs text-[#64748B]">Includes expenses, trip notes, budget &amp; receipt photos</p>
+          <p class="text-xs text-[#64748B]">Includes expenses, modification history, trip notes &amp; budget</p>
         </div>
         <button type="button" data-close-modal="jsonBackupModal" class="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-[#64748B] hover:bg-slate-100">
           <i data-lucide="x" class="h-5 w-5"></i>
@@ -694,18 +697,29 @@
 
   <script>
     // =========================================================================
-    // On-Device Storage Keys (localStorage + IndexedDB)
+    // Supabase Configuration & Offline Cache Keys
     // =========================================================================
+    const SUPABASE_URL = "https://aiczhzublrwzcpyelrog.supabase.co";
+    const SUPABASE_ANON_KEY = "YOUR_SUPABASE_ANON_KEY";
+
+    const isSupabaseConfigured =
+      /^https?:\/\//i.test(SUPABASE_URL) &&
+      typeof SUPABASE_ANON_KEY === "string" &&
+      SUPABASE_ANON_KEY.trim().length > 0 &&
+      SUPABASE_ANON_KEY !== "YOUR_SUPABASE_ANON_KEY";
+
+    const db =
+      window.supabase && isSupabaseConfigured
+        ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
+        : null;
+
     const STORAGE_KEYS = {
       expenses: "tripledger_expenses_v1",
       notes: "tripledger_notes_v1",
       budget: "tripledger_budget_v1"
     };
 
-    const IDB_NAME = "tripledger_receipts_db";
-    const IDB_VERSION = 1;
-    const IDB_STORE = "receipts";
-
+    const MAX_RECEIPT_BYTES = 5 * 1024 * 1024;
     const CATEGORIES = ["All", "Food", "Travel", "Stay", "Activities", "Shopping", "Other"];
 
     function generateId() {
@@ -715,19 +729,23 @@
       return "id-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
     }
 
-    function isQuotaError(err) {
-      if (!err) return false;
-      const name = String(err.name || "");
-      const msg = String(err.message || "");
-      return (
-        name === "QuotaExceededError" ||
-        name === "NS_ERROR_DOM_QUOTA_REACHED" ||
-        /quota/i.test(msg)
-      );
+    function updateSyncStatus(text, tone = "muted") {
+      const el = document.getElementById("syncStatusLabel");
+      if (!el) return;
+      el.textContent = text;
+      if (tone === "live") {
+        el.className = "text-[11px] font-medium text-emerald-600 leading-tight";
+      } else if (tone === "syncing") {
+        el.className = "text-[11px] font-medium text-[#2563EB] leading-tight";
+      } else if (tone === "offline") {
+        el.className = "text-[11px] font-medium text-amber-600 leading-tight";
+      } else {
+        el.className = "text-[11px] font-medium text-[#64748B] leading-tight";
+      }
     }
 
     // =========================================================================
-    // localStorage Persistence Helpers
+    // localStorage Offline Cache Helpers
     // =========================================================================
     function loadSavedBudget() {
       try {
@@ -767,8 +785,8 @@
         localStorage.setItem(key, JSON.stringify(arr));
         return { ok: true };
       } catch (err) {
-        console.error(`Failed to save localStorage key ${key}:`, err);
-        return { ok: false, isQuota: isQuotaError(err), error: err };
+        console.warn(`Failed to cache localStorage key ${key}:`, err);
+        return { ok: false, error: err };
       }
     }
 
@@ -793,128 +811,6 @@
     }
 
     // =========================================================================
-    // IndexedDB Helpers for Receipt Photos (keyed by expense id)
-    // =========================================================================
-    function openReceiptsDb() {
-      return new Promise((resolve, reject) => {
-        if (typeof indexedDB === "undefined") {
-          reject(new Error("IndexedDB is not supported in this browser."));
-          return;
-        }
-        const request = indexedDB.open(IDB_NAME, IDB_VERSION);
-        request.onupgradeneeded = (event) => {
-          const idb = event.target.result;
-          if (!idb.objectStoreNames.contains(IDB_STORE)) {
-            idb.createObjectStore(IDB_STORE, { keyPath: "expenseId" });
-          }
-        };
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error || new Error("Failed to open receipt database."));
-      });
-    }
-
-    async function saveReceiptToIdb(expenseId, blob) {
-      const idb = await openReceiptsDb();
-      return new Promise((resolve, reject) => {
-        const tx = idb.transaction(IDB_STORE, "readwrite");
-        const store = tx.objectStore(IDB_STORE);
-        const record = {
-          expenseId,
-          blob,
-          mimeType: blob.type || "image/jpeg",
-          updatedAt: new Date().toISOString()
-        };
-        const req = store.put(record);
-        req.onerror = () => {
-          // Handled on tx.onerror / tx.onabort as well
-        };
-        tx.oncomplete = () => {
-          idb.close();
-          resolve(record);
-        };
-        tx.onerror = () => {
-          const err = tx.error || req.error || new Error("Failed to store receipt photo.");
-          idb.close();
-          reject(err);
-        };
-        tx.onabort = () => {
-          const err = tx.error || req.error || new Error("Receipt storage aborted (quota may be exceeded).");
-          idb.close();
-          reject(err);
-        };
-      });
-    }
-
-    async function getReceiptFromIdb(expenseId) {
-      if (!expenseId) return null;
-      const idb = await openReceiptsDb();
-      return new Promise((resolve, reject) => {
-        const tx = idb.transaction(IDB_STORE, "readonly");
-        const store = tx.objectStore(IDB_STORE);
-        const req = store.get(expenseId);
-        req.onsuccess = () => resolve(req.result || null);
-        req.onerror = () => reject(req.error || new Error("Failed to read receipt photo."));
-        tx.oncomplete = () => idb.close();
-        tx.onerror = () => idb.close();
-      });
-    }
-
-    async function deleteReceiptFromIdb(expenseId) {
-      if (!expenseId) return;
-      try {
-        const idb = await openReceiptsDb();
-        await new Promise((resolve, reject) => {
-          const tx = idb.transaction(IDB_STORE, "readwrite");
-          tx.objectStore(IDB_STORE).delete(expenseId);
-          tx.oncomplete = () => {
-            idb.close();
-            resolve();
-          };
-          tx.onerror = () => {
-            idb.close();
-            reject(tx.error);
-          };
-        });
-      } catch (err) {
-        console.warn("Failed to delete receipt from IndexedDB:", err);
-      }
-    }
-
-    async function getAllReceiptsFromIdb() {
-      try {
-        const idb = await openReceiptsDb();
-        return await new Promise((resolve, reject) => {
-          const tx = idb.transaction(IDB_STORE, "readonly");
-          const req = tx.objectStore(IDB_STORE).getAll();
-          req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
-          req.onerror = () => reject(req.error);
-          tx.oncomplete = () => idb.close();
-          tx.onerror = () => idb.close();
-        });
-      } catch (err) {
-        console.warn("Could not read all receipts from IndexedDB:", err);
-        return [];
-      }
-    }
-
-    async function clearReceiptsInIdb() {
-      const idb = await openReceiptsDb();
-      return new Promise((resolve, reject) => {
-        const tx = idb.transaction(IDB_STORE, "readwrite");
-        tx.objectStore(IDB_STORE).clear();
-        tx.oncomplete = () => {
-          idb.close();
-          resolve();
-        };
-        tx.onerror = () => {
-          const err = tx.error;
-          idb.close();
-          reject(err);
-        };
-      });
-    }
-
-    // =========================================================================
     // Application State
     // =========================================================================
     const state = {
@@ -923,17 +819,20 @@
       searchQuery: "",
       budget: loadSavedBudget(),
       expenses: [],
+      isLoadingExpenses: false,
+      expensesError: null,
       editingExpenseId: null,
-      existingReceiptId: null,
-      existingReceiptPreviewUrl: null,
+      existingReceiptPath: null,
       pendingReceiptFile: null,
       pendingReceiptPreviewUrl: null,
       removeExistingReceipt: false,
       isMutatingExpense: false,
-      lightboxReceiptUrl: null,
       tripNotes: [],
+      isLoadingTripNotes: false,
+      tripNotesError: null,
       editingTripNoteId: null,
-      isMutatingTripNote: false
+      isMutatingTripNote: false,
+      realtimeChannel: null
     };
 
     // =========================================================================
@@ -1135,8 +1034,14 @@
       }).join("");
     }
 
-    function hasStoredReceipt(exp) {
-      return Boolean(exp && (exp.has_receipt || exp.receipt_path));
+    function getReceiptPublicUrl(receiptPath) {
+      if (!receiptPath || receiptPath.startsWith("idb:")) return null;
+      if (/^https?:\/\//i.test(receiptPath) || receiptPath.startsWith("data:")) {
+        return receiptPath;
+      }
+      if (!db) return null;
+      const { data } = db.storage.from("receipts").getPublicUrl(receiptPath);
+      return data ? data.publicUrl : null;
     }
 
     function sortExpensesDesc() {
@@ -1178,7 +1083,7 @@
     }
 
     // =========================================================================
-    // Client-Side Image Compression & Blob Conversion Helpers
+    // Client-Side Image Compression & Supabase Storage Helpers
     // =========================================================================
     async function compressImage(file, maxWidth = 1280, quality = 0.75) {
       let source = null;
@@ -1240,49 +1145,82 @@
       }
     }
 
-    function blobToDataUrl(blob) {
-      return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result);
-        reader.onerror = () => reject(reader.error || new Error("Failed to read receipt blob."));
-        reader.readAsDataURL(blob);
-      });
-    }
-
-    function dataUrlToBlob(dataUrl) {
-      const parts = String(dataUrl).split(",");
-      if (parts.length !== 2) throw new Error("Invalid receipt data URL.");
-      const mimeMatch = parts[0].match(/:(.*?);/);
-      const mime = mimeMatch ? mimeMatch[1] : "image/jpeg";
-      const binary = atob(parts[1]);
-      const bytes = new Uint8Array(binary.length);
-      for (let i = 0; i < binary.length; i++) {
-        bytes[i] = binary.charCodeAt(i);
+    async function uploadCompressedReceipt(expenseId, file) {
+      const jpegBlob = await compressImage(file, 1280, 0.75);
+      if (jpegBlob.size > MAX_RECEIPT_BYTES) {
+        throw new Error("Compressed receipt exceeds 5 MB limit.");
       }
-      return new Blob([bytes], { type: mime });
+      const storagePath = `trip/${expenseId}/${Date.now()}.jpg`;
+      const { error } = await db.storage
+        .from("receipts")
+        .upload(storagePath, jpegBlob, {
+          contentType: "image/jpeg",
+          upsert: false
+        });
+      if (error) throw error;
+      return storagePath;
+    }
+
+    async function removeStorageReceipt(path) {
+      if (!path || !db || path.startsWith("idb:")) return { error: null };
+      const { error } = await db.storage.from("receipts").remove([path]);
+      if (error) {
+        console.warn("Storage remove warning:", error);
+      }
+      return { error };
     }
 
     // =========================================================================
-    // Expenses CRUD (localStorage + IndexedDB receipts)
+    // Cache + Supabase CRUD (public.expenses)
     // =========================================================================
-    function loadExpenses() {
+    function loadCachedExpenses() {
       state.expenses = loadArrayFromStorage(STORAGE_KEYS.expenses).map(normalizeRecordHistory);
       sortExpensesDesc();
       renderSummary();
       renderExpenses();
     }
 
-    function persistExpensesOrNotify() {
-      const res = saveArrayToStorage(STORAGE_KEYS.expenses, state.expenses);
-      if (!res.ok) {
-        showToast(
-          res.isQuota
-            ? "Device storage quota exceeded — could not save expenses."
-            : "Failed to save expenses to localStorage.",
-          "error"
-        );
+    function persistExpensesCache() {
+      saveArrayToStorage(STORAGE_KEYS.expenses, state.expenses);
+    }
+
+    async function fetchExpenses() {
+      const hasCache = state.expenses.length > 0;
+      if (!hasCache) {
+        state.isLoadingExpenses = true;
       }
-      return res.ok;
+      state.expensesError = null;
+      renderExpenses();
+
+      if (!db) {
+        state.isLoadingExpenses = false;
+        renderSummary();
+        renderExpenses();
+        return false;
+      }
+
+      try {
+        const { data, error } = await db
+          .from("expenses")
+          .select("*")
+          .order("spent_at", { ascending: false });
+
+        if (error) throw error;
+        state.expenses = (Array.isArray(data) ? data : []).map(normalizeRecordHistory);
+        sortExpensesDesc();
+        persistExpensesCache();
+        return true;
+      } catch (err) {
+        console.error("Error fetching expenses:", err);
+        if (!hasCache) {
+          state.expensesError = err?.message || "Unable to fetch expenses from Supabase.";
+        }
+        return false;
+      } finally {
+        state.isLoadingExpenses = false;
+        renderSummary();
+        renderExpenses();
+      }
     }
 
     function setExpenseFormLoading(isLoading, actionLabel = "Saving...") {
@@ -1326,45 +1264,93 @@
       setExpenseFormLoading(true, isEdit ? "Updating..." : "Saving...");
 
       try {
+        const roundedAmount = Number(amount.toFixed(2));
+        const nowIso = new Date().toISOString();
+
+        // Fallback offline localStorage write if SUPABASE_ANON_KEY is not configured yet
+        if (!db) {
+          if (isEdit) {
+            const idx = state.expenses.findIndex(item => item.id === state.editingExpenseId);
+            if (idx === -1) return;
+            const existing = state.expenses[idx];
+            const candidate = {
+              ...existing,
+              title,
+              amount: roundedAmount,
+              category,
+              location: location || null,
+              payment_mode: paymentMode,
+              paid_by: paidBy,
+              bill_ref: billRef || null,
+              notes: notes || null,
+              spent_at: spentAtIso
+            };
+            const prevHistory = Array.isArray(existing.history) ? existing.history : [];
+            state.expenses[idx] = {
+              ...candidate,
+              created_at: existing.created_at || nowIso,
+              updated_at: nowIso,
+              history: [...prevHistory, { action: "edited", at: nowIso, summary: buildExpenseChangeSummary(existing, candidate, null) }]
+            };
+          } else {
+            state.expenses.unshift({
+              id: generateId(),
+              title,
+              amount: roundedAmount,
+              category,
+              location: location || null,
+              payment_mode: paymentMode,
+              paid_by: paidBy,
+              bill_ref: billRef || null,
+              notes: notes || null,
+              spent_at: spentAtIso,
+              created_at: nowIso,
+              updated_at: nowIso,
+              receipt_path: null,
+              history: [{ action: "created", at: nowIso, summary: `Created ${formatINR(roundedAmount)} • ${category} (${paymentMode})` }]
+            });
+          }
+          sortExpensesDesc();
+          persistExpensesCache();
+          renderSummary();
+          renderExpenses();
+          closeBottomSheet(true);
+          showToast(state.pendingReceiptFile ? "Saved locally (set anon key for receipt upload)" : "Saved locally (set anon key to sync)", "warning");
+          return;
+        }
+
         if (isEdit) {
           const idx = state.expenses.findIndex(item => item.id === state.editingExpenseId);
-          if (idx === -1) {
-            showToast("Expense not found", "error");
-            return;
-          }
-
-          const existing = state.expenses[idx];
-          let nextHasReceipt = hasStoredReceipt(existing);
-          let nextReceiptPath = existing.receipt_path || null;
+          const existing = idx !== -1 ? state.expenses[idx] : { id: state.editingExpenseId, receipt_path: state.existingReceiptPath, history: [] };
+          const oldReceiptPath = state.existingReceiptPath;
+          let nextReceiptPath = oldReceiptPath;
           let receiptWarning = null;
           let receiptAction = null;
 
           if (state.pendingReceiptFile) {
-            setExpenseFormLoading(true, "Compressing receipt...");
+            setExpenseFormLoading(true, "Uploading receipt...");
             try {
-              const jpegBlob = await compressImage(state.pendingReceiptFile, 1280, 0.75);
-              await saveReceiptToIdb(existing.id, jpegBlob);
-              receiptAction = nextHasReceipt ? "Receipt replaced" : "Receipt added";
-              nextHasReceipt = true;
-              nextReceiptPath = `idb:${existing.id}`;
-            } catch (storageErr) {
-              console.error("IndexedDB receipt save failed:", storageErr);
-              receiptWarning = isQuotaError(storageErr)
-                ? "storage quota exceeded — new receipt photo was not saved"
-                : (storageErr?.message || "could not save receipt photo locally");
+              const uploadedPath = await uploadCompressedReceipt(state.editingExpenseId, state.pendingReceiptFile);
+              nextReceiptPath = uploadedPath;
+              receiptAction = oldReceiptPath ? "Receipt replaced" : "Receipt added";
+              if (oldReceiptPath) {
+                await removeStorageReceipt(oldReceiptPath);
+              }
+            } catch (uploadErr) {
+              console.error("Receipt upload failed:", uploadErr);
+              receiptWarning = uploadErr?.message || "Receipt upload failed";
             }
-          } else if (state.removeExistingReceipt && nextHasReceipt) {
-            await deleteReceiptFromIdb(existing.id);
-            nextHasReceipt = false;
+          } else if (state.removeExistingReceipt && oldReceiptPath) {
+            await removeStorageReceipt(oldReceiptPath);
             nextReceiptPath = null;
             receiptAction = "Receipt removed";
           }
 
-          const nowIso = new Date().toISOString();
+          setExpenseFormLoading(true, "Updating...");
           const candidate = {
             ...existing,
             title,
-            amount: Number(amount.toFixed(2)),
+            amount: roundedAmount,
             category,
             location: location || null,
             payment_mode: paymentMode,
@@ -1372,39 +1358,60 @@
             bill_ref: billRef || null,
             notes: notes || null,
             spent_at: spentAtIso,
-            has_receipt: nextHasReceipt,
             receipt_path: nextReceiptPath
           };
 
-          const changeSummary = buildExpenseChangeSummary(existing, candidate, receiptAction);
           const prevHistory = Array.isArray(existing.history) ? existing.history : [];
+          const nextHistory = [
+            ...prevHistory,
+            {
+              action: "edited",
+              at: nowIso,
+              summary: buildExpenseChangeSummary(existing, candidate, receiptAction)
+            }
+          ];
 
-          state.expenses[idx] = {
-            ...candidate,
-            created_at: existing.created_at || nowIso,
+          const updatePayload = {
+            title: candidate.title,
+            amount: candidate.amount,
+            category: candidate.category,
+            location: candidate.location,
+            payment_mode: candidate.payment_mode,
+            paid_by: candidate.paid_by,
+            bill_ref: candidate.bill_ref,
+            notes: candidate.notes,
+            spent_at: candidate.spent_at,
+            receipt_path: candidate.receipt_path,
             updated_at: nowIso,
-            history: [
-              ...prevHistory,
-              {
-                action: "edited",
-                at: nowIso,
-                summary: changeSummary
-              }
-            ]
+            history: nextHistory
           };
 
-          if (!persistExpensesOrNotify()) return;
+          const { data, error } = await db
+            .from("expenses")
+            .update(updatePayload)
+            .eq("id", state.editingExpenseId)
+            .select()
+            .single();
 
+          if (error) throw error;
+          if (idx !== -1 && data) {
+            state.expenses[idx] = normalizeRecordHistory(data);
+          }
           if (receiptWarning) {
-            showToast(`Expense updated, but ${receiptWarning}`, "warning");
+            showToast(`Expense updated, but receipt upload failed: ${receiptWarning}`, "warning");
           } else {
             showToast("Expense updated");
           }
         } else {
-          const nowIso = new Date().toISOString();
-          const roundedAmount = Number(amount.toFixed(2));
-          const newExpense = {
-            id: generateId(),
+          const initialHistory = [
+            {
+              action: "created",
+              at: nowIso,
+              summary: `Created ${formatINR(roundedAmount)} • ${category} (${paymentMode})`
+            }
+          ];
+
+          const insertPayload = {
             title,
             amount: roundedAmount,
             category,
@@ -1416,39 +1423,57 @@
             spent_at: spentAtIso,
             created_at: nowIso,
             updated_at: nowIso,
-            has_receipt: false,
-            receipt_path: null,
-            history: [
-              {
-                action: "created",
-                at: nowIso,
-                summary: `Created ${formatINR(roundedAmount)} • ${category} (${paymentMode})`
-              }
-            ]
+            history: initialHistory
           };
 
-          state.expenses.unshift(newExpense);
-          if (!persistExpensesOrNotify()) {
-            state.expenses.shift();
-            return;
+          const { data: inserted, error } = await db
+            .from("expenses")
+            .insert([insertPayload])
+            .select()
+            .single();
+
+          if (error) throw error;
+          let savedRow = normalizeRecordHistory(inserted);
+          const existingIdx = state.expenses.findIndex(item => item.id === savedRow.id);
+          if (existingIdx === -1) {
+            state.expenses.unshift(savedRow);
+          } else {
+            state.expenses[existingIdx] = savedRow;
           }
 
           if (state.pendingReceiptFile) {
-            setExpenseFormLoading(true, "Saving receipt...");
+            setExpenseFormLoading(true, "Uploading receipt...");
             try {
-              const jpegBlob = await compressImage(state.pendingReceiptFile, 1280, 0.75);
-              await saveReceiptToIdb(newExpense.id, jpegBlob);
-              newExpense.has_receipt = true;
-              newExpense.receipt_path = `idb:${newExpense.id}`;
-              newExpense.history[0].summary += " with receipt";
-              persistExpensesOrNotify();
+              const storagePath = await uploadCompressedReceipt(savedRow.id, state.pendingReceiptFile);
+              const updatedHistory = [
+                {
+                  ...initialHistory[0],
+                  summary: initialHistory[0].summary + " with receipt"
+                }
+              ];
+              const { data: updatedRow, error: patchErr } = await db
+                .from("expenses")
+                .update({
+                  receipt_path: storagePath,
+                  updated_at: nowIso,
+                  history: updatedHistory
+                })
+                .eq("id", savedRow.id)
+                .select()
+                .single();
+
+              if (patchErr) throw patchErr;
+              if (updatedRow) {
+                const idx = state.expenses.findIndex(item => item.id === savedRow.id);
+                if (idx !== -1) state.expenses[idx] = normalizeRecordHistory(updatedRow);
+              }
               showToast("Receipt uploaded & expense saved");
-            } catch (storageErr) {
-              console.error("IndexedDB receipt save failed:", storageErr);
-              const msg = isQuotaError(storageErr)
-                ? "Expense saved, but device photo storage quota exceeded — receipt was not saved."
-                : "Expense saved, but receipt could not be stored in browser storage.";
-              showToast(msg, "warning");
+            } catch (uploadErr) {
+              console.error("Receipt upload failed after insert:", uploadErr);
+              showToast(
+                "Expense saved, but receipt upload failed: " + (uploadErr?.message || "Unknown error"),
+                "warning"
+              );
             }
           } else {
             showToast("Expense saved");
@@ -1456,6 +1481,7 @@
         }
 
         sortExpensesDesc();
+        persistExpensesCache();
         renderSummary();
         renderExpenses();
         closeBottomSheet(true);
@@ -1477,17 +1503,21 @@
 
       setExpenseFormLoading(true, "Deleting...");
       try {
-        if (target && hasStoredReceipt(target)) {
-          await deleteReceiptFromIdb(target.id);
+        if (db) {
+          if (target?.receipt_path) {
+            await removeStorageReceipt(target.receipt_path);
+          }
+
+          const { error } = await db
+            .from("expenses")
+            .delete()
+            .eq("id", state.editingExpenseId);
+
+          if (error) throw error;
         }
 
-        const prevExpenses = state.expenses;
         state.expenses = state.expenses.filter(item => item.id !== state.editingExpenseId);
-        if (!persistExpensesOrNotify()) {
-          state.expenses = prevExpenses;
-          return;
-        }
-
+        persistExpensesCache();
         renderSummary();
         renderExpenses();
         closeBottomSheet(true);
@@ -1501,25 +1531,53 @@
     }
 
     // =========================================================================
-    // Trip Notes CRUD (localStorage)
+    // Cache + Supabase CRUD (public.trip_notes)
     // =========================================================================
-    function loadTripNotes() {
+    function loadCachedTripNotes() {
       state.tripNotes = loadArrayFromStorage(STORAGE_KEYS.notes).map(normalizeRecordHistory);
       sortTripNotesDesc();
       renderTripInfo();
     }
 
-    function persistTripNotesOrNotify() {
-      const res = saveArrayToStorage(STORAGE_KEYS.notes, state.tripNotes);
-      if (!res.ok) {
-        showToast(
-          res.isQuota
-            ? "Device storage quota exceeded — could not save trip note."
-            : "Failed to save trip notes to localStorage.",
-          "error"
-        );
+    function persistTripNotesCache() {
+      saveArrayToStorage(STORAGE_KEYS.notes, state.tripNotes);
+    }
+
+    async function fetchTripNotes() {
+      const hasCache = state.tripNotes.length > 0;
+      if (!hasCache) {
+        state.isLoadingTripNotes = true;
       }
-      return res.ok;
+      state.tripNotesError = null;
+      renderTripInfo();
+
+      if (!db) {
+        state.isLoadingTripNotes = false;
+        renderTripInfo();
+        return false;
+      }
+
+      try {
+        const { data, error } = await db
+          .from("trip_notes")
+          .select("*")
+          .order("created_at", { ascending: false });
+
+        if (error) throw error;
+        state.tripNotes = (Array.isArray(data) ? data : []).map(normalizeRecordHistory);
+        sortTripNotesDesc();
+        persistTripNotesCache();
+        return true;
+      } catch (err) {
+        console.error("Error fetching trip notes:", err);
+        if (!hasCache) {
+          state.tripNotesError = err?.message || "Unable to fetch trip notes from Supabase.";
+        }
+        return false;
+      } finally {
+        state.isLoadingTripNotes = false;
+        renderTripInfo();
+      }
     }
 
     function setTripNoteFormLoading(isLoading, actionLabel = "Saving...") {
@@ -1531,7 +1589,7 @@
       saveBtn.textContent = isLoading ? actionLabel : "Save Note";
     }
 
-    function handleSaveTripNote(e) {
+    async function handleSaveTripNote(e) {
       e.preventDefault();
       if (state.isMutatingTripNote) return;
 
@@ -1548,42 +1606,74 @@
       setTripNoteFormLoading(true, isEdit ? "Updating..." : "Saving...");
 
       try {
+        const nowIso = new Date().toISOString();
+
+        if (!db) {
+          if (isEdit) {
+            const idx = state.tripNotes.findIndex(item => item.id === state.editingTripNoteId);
+            if (idx === -1) return;
+            const existing = state.tripNotes[idx];
+            const candidate = { ...existing, title, tag, details: details || null };
+            const prevHistory = Array.isArray(existing.history) ? existing.history : [];
+            state.tripNotes[idx] = {
+              ...candidate,
+              created_at: existing.created_at || nowIso,
+              updated_at: nowIso,
+              history: [...prevHistory, { action: "edited", at: nowIso, summary: buildNoteChangeSummary(existing, candidate) }]
+            };
+          } else {
+            state.tripNotes.unshift({
+              id: generateId(),
+              title,
+              tag,
+              details: details || null,
+              created_at: nowIso,
+              updated_at: nowIso,
+              history: [{ action: "created", at: nowIso, summary: `Created [${tag}] "${title}"` }]
+            });
+          }
+          sortTripNotesDesc();
+          persistTripNotesCache();
+          renderTripInfo();
+          closeBottomSheet(true);
+          showToast("Saved locally (set anon key to sync)", "warning");
+          return;
+        }
+
         if (isEdit) {
           const idx = state.tripNotes.findIndex(item => item.id === state.editingTripNoteId);
-          if (idx === -1) {
-            showToast("Trip note not found", "error");
-            return;
-          }
-          const existing = state.tripNotes[idx];
-          const nowIso = new Date().toISOString();
-          const candidate = {
-            ...existing,
-            title,
-            tag,
-            details: details || null
-          };
-          const changeSummary = buildNoteChangeSummary(existing, candidate);
+          const existing = idx !== -1 ? state.tripNotes[idx] : { id: state.editingTripNoteId, history: [] };
+          const candidate = { ...existing, title, tag, details: details || null };
           const prevHistory = Array.isArray(existing.history) ? existing.history : [];
+          const nextHistory = [
+            ...prevHistory,
+            {
+              action: "edited",
+              at: nowIso,
+              summary: buildNoteChangeSummary(existing, candidate)
+            }
+          ];
 
-          state.tripNotes[idx] = {
-            ...candidate,
-            created_at: existing.created_at || nowIso,
-            updated_at: nowIso,
-            history: [
-              ...prevHistory,
-              {
-                action: "edited",
-                at: nowIso,
-                summary: changeSummary
-              }
-            ]
-          };
-          if (!persistTripNotesOrNotify()) return;
+          const { data, error } = await db
+            .from("trip_notes")
+            .update({
+              title,
+              tag,
+              details: details || null,
+              updated_at: nowIso,
+              history: nextHistory
+            })
+            .eq("id", state.editingTripNoteId)
+            .select()
+            .single();
+
+          if (error) throw error;
+          if (idx !== -1 && data) {
+            state.tripNotes[idx] = normalizeRecordHistory(data);
+          }
           showToast("Trip note updated");
         } else {
-          const nowIso = new Date().toISOString();
-          const newNote = {
-            id: generateId(),
+          const insertPayload = {
             title,
             tag,
             details: details || null,
@@ -1597,23 +1687,37 @@
               }
             ]
           };
-          state.tripNotes.unshift(newNote);
-          if (!persistTripNotesOrNotify()) {
-            state.tripNotes.shift();
-            return;
+
+          const { data, error } = await db
+            .from("trip_notes")
+            .insert([insertPayload])
+            .select()
+            .single();
+
+          if (error) throw error;
+          const savedNote = normalizeRecordHistory(data);
+          const existingIdx = state.tripNotes.findIndex(item => item.id === savedNote.id);
+          if (existingIdx === -1) {
+            state.tripNotes.unshift(savedNote);
+          } else {
+            state.tripNotes[existingIdx] = savedNote;
           }
           showToast("Trip note saved");
         }
 
         sortTripNotesDesc();
+        persistTripNotesCache();
         renderTripInfo();
         closeBottomSheet(true);
+      } catch (err) {
+        console.error("Error saving trip note:", err);
+        showToast("Could not save note: " + (err?.message || "Unknown error"), "error");
       } finally {
         setTripNoteFormLoading(false);
       }
     }
 
-    function handleDeleteTripNote() {
+    async function handleDeleteTripNote() {
       if (state.isMutatingTripNote || !state.editingTripNoteId) return;
 
       const target = state.tripNotes.find(item => item.id === state.editingTripNoteId);
@@ -1623,17 +1727,117 @@
 
       setTripNoteFormLoading(true, "Deleting...");
       try {
-        const prevNotes = state.tripNotes;
-        state.tripNotes = state.tripNotes.filter(item => item.id !== state.editingTripNoteId);
-        if (!persistTripNotesOrNotify()) {
-          state.tripNotes = prevNotes;
-          return;
+        if (db) {
+          const { error } = await db
+            .from("trip_notes")
+            .delete()
+            .eq("id", state.editingTripNoteId);
+
+          if (error) throw error;
         }
+
+        state.tripNotes = state.tripNotes.filter(item => item.id !== state.editingTripNoteId);
+        persistTripNotesCache();
         renderTripInfo();
         closeBottomSheet(true);
         showToast("Trip note deleted");
+      } catch (err) {
+        console.error("Error deleting trip note:", err);
+        showToast("Failed to delete note: " + (err?.message || "Unknown error"), "error");
       } finally {
         setTripNoteFormLoading(false);
+      }
+    }
+
+    // =========================================================================
+    // Supabase Realtime Subscriptions & Initial Sync
+    // =========================================================================
+    function applyRealtimeRow(table, payload) {
+      const { eventType, new: newRow, old: oldRow } = payload;
+
+      if (table === "expenses") {
+        if (eventType === "DELETE" && oldRow?.id) {
+          state.expenses = state.expenses.filter(item => item.id !== oldRow.id);
+        } else if ((eventType === "INSERT" || eventType === "UPDATE") && newRow?.id) {
+          const normalized = normalizeRecordHistory(newRow);
+          const idx = state.expenses.findIndex(item => item.id === normalized.id);
+          if (idx === -1) {
+            state.expenses.unshift(normalized);
+          } else {
+            state.expenses[idx] = normalized;
+          }
+          sortExpensesDesc();
+        }
+        persistExpensesCache();
+        renderSummary();
+        renderExpenses();
+      } else if (table === "trip_notes") {
+        if (eventType === "DELETE" && oldRow?.id) {
+          state.tripNotes = state.tripNotes.filter(item => item.id !== oldRow.id);
+        } else if ((eventType === "INSERT" || eventType === "UPDATE") && newRow?.id) {
+          const normalized = normalizeRecordHistory(newRow);
+          const idx = state.tripNotes.findIndex(item => item.id === normalized.id);
+          if (idx === -1) {
+            state.tripNotes.unshift(normalized);
+          } else {
+            state.tripNotes[idx] = normalized;
+          }
+          sortTripNotesDesc();
+        }
+        persistTripNotesCache();
+        renderTripInfo();
+      }
+    }
+
+    function subscribeRealtime() {
+      if (!db) return;
+      if (state.realtimeChannel) {
+        db.removeChannel(state.realtimeChannel);
+      }
+
+      state.realtimeChannel = db
+        .channel("tripledger-live-sync")
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "expenses" },
+          (payload) => applyRealtimeRow("expenses", payload)
+        )
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "trip_notes" },
+          (payload) => applyRealtimeRow("trip_notes", payload)
+        )
+        .subscribe((status) => {
+          if (status === "SUBSCRIBED") {
+            updateSyncStatus("Live • Realtime", "live");
+          } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+            updateSyncStatus("Offline cache", "offline");
+          }
+        });
+    }
+
+    async function initSync() {
+      loadCachedExpenses();
+      loadCachedTripNotes();
+
+      if (!db) {
+        updateSyncStatus("Offline mode • Add anon key", "offline");
+        return;
+      }
+
+      updateSyncStatus("Syncing...", "syncing");
+      const [expOk, notesOk] = await Promise.all([fetchExpenses(), fetchTripNotes()]);
+
+      if (expOk && notesOk) {
+        updateSyncStatus("Live sync", "live");
+        subscribeRealtime();
+      } else {
+        updateSyncStatus("Offline cache", "offline");
+        if (state.expenses.length > 0 || state.tripNotes.length > 0) {
+          showToast("Offline — showing cached data", "warning");
+        } else {
+          showToast("Could not reach Supabase", "error");
+        }
       }
     }
 
@@ -1734,6 +1938,59 @@
       const countEl = document.getElementById("filteredResultCount");
       const sumEl = document.getElementById("filteredTotalAmount");
 
+      if (state.isLoadingExpenses && state.expenses.length === 0) {
+        countEl.innerHTML = `
+          <span class="inline-flex items-center gap-1.5">
+            <span class="h-3 w-3 animate-spin rounded-full border-2 border-[#2563EB] border-t-transparent"></span>
+            <span>Loading expenses...</span>
+          </span>
+        `;
+        sumEl.textContent = "—";
+        listEl.innerHTML = [1, 2, 3].map(() => `
+          <div class="animate-pulse rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-sm">
+            <div class="flex items-start justify-between gap-3">
+              <div class="flex-1 space-y-2">
+                <div class="flex gap-2">
+                  <div class="h-5 w-16 rounded-full bg-slate-200"></div>
+                  <div class="h-5 w-14 rounded-full bg-slate-100"></div>
+                </div>
+                <div class="h-4 w-3/4 rounded bg-slate-200"></div>
+              </div>
+              <div class="h-5 w-16 rounded bg-slate-200"></div>
+            </div>
+            <div class="mt-3 pt-2.5 border-t border-slate-100 space-y-1.5">
+              <div class="h-3 w-1/2 rounded bg-slate-100"></div>
+              <div class="h-3 w-2/3 rounded bg-slate-100"></div>
+            </div>
+          </div>
+        `).join("");
+        return;
+      }
+
+      if (state.expensesError && state.expenses.length === 0) {
+        countEl.textContent = "Could not load expenses";
+        sumEl.textContent = "—";
+        listEl.innerHTML = `
+          <div class="rounded-2xl border border-red-200 bg-white px-5 py-8 text-center shadow-sm">
+            <div class="mx-auto mb-2.5 flex h-11 w-11 items-center justify-center rounded-full bg-red-50 text-red-600">
+              <i data-lucide="alert-circle" class="h-5 w-5"></i>
+            </div>
+            <p class="text-sm font-semibold text-[#0F172A]">Failed to fetch expenses</p>
+            <p class="mt-1 text-xs text-[#64748B] break-words">${escapeHtml(state.expensesError)}</p>
+            <button
+              id="retryFetchExpensesBtn"
+              type="button"
+              class="mt-4 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#2563EB] px-4 text-xs font-semibold text-white shadow-sm hover:bg-blue-700"
+            >
+              <i data-lucide="refresh-cw" class="h-3.5 w-3.5"></i>
+              <span>Retry</span>
+            </button>
+          </div>
+        `;
+        lucide.createIcons();
+        return;
+      }
+
       const filtered = getFilteredExpenses();
       const filteredSum = filtered.reduce((sum, item) => sum + Number(item.amount || 0), 0);
 
@@ -1777,7 +2034,8 @@
         const catStyle = CATEGORY_STYLES[exp.category] || CATEGORY_STYLES.Other;
         const mode = exp.payment_mode || "UPI";
         const modeIcon = PAYMENT_ICONS[mode] || "wallet";
-        const receiptBadge = hasStoredReceipt(exp)
+        const receiptUrl = getReceiptPublicUrl(exp.receipt_path);
+        const receiptBadge = receiptUrl
           ? `
             <button
               type="button"
@@ -1940,6 +2198,50 @@
       const countEl = document.getElementById("tripInfoCount");
       const listEl = document.getElementById("tripInfoList");
 
+      if (state.isLoadingTripNotes && state.tripNotes.length === 0) {
+        countEl.innerHTML = `
+          <span class="inline-flex items-center gap-1.5">
+            <span class="h-3 w-3 animate-spin rounded-full border-2 border-[#2563EB] border-t-transparent"></span>
+            <span>Loading...</span>
+          </span>
+        `;
+        listEl.innerHTML = [1, 2, 3].map(() => `
+          <div class="animate-pulse rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-sm space-y-2.5">
+            <div class="flex items-center justify-between">
+              <div class="h-5 w-16 rounded-full bg-slate-200"></div>
+              <div class="h-3 w-20 rounded bg-slate-100"></div>
+            </div>
+            <div class="h-4 w-2/3 rounded bg-slate-200"></div>
+            <div class="h-3 w-full rounded bg-slate-100"></div>
+            <div class="h-3 w-4/5 rounded bg-slate-100"></div>
+          </div>
+        `).join("");
+        return;
+      }
+
+      if (state.tripNotesError && state.tripNotes.length === 0) {
+        countEl.textContent = "Could not load";
+        listEl.innerHTML = `
+          <div class="rounded-2xl border border-red-200 bg-white px-5 py-8 text-center shadow-sm">
+            <div class="mx-auto mb-2.5 flex h-11 w-11 items-center justify-center rounded-full bg-red-50 text-red-600">
+              <i data-lucide="alert-circle" class="h-5 w-5"></i>
+            </div>
+            <p class="text-sm font-semibold text-[#0F172A]">Failed to fetch trip info</p>
+            <p class="mt-1 text-xs text-[#64748B] break-words">${escapeHtml(state.tripNotesError)}</p>
+            <button
+              id="retryFetchTripNotesBtn"
+              type="button"
+              class="mt-4 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#2563EB] px-4 text-xs font-semibold text-white shadow-sm hover:bg-blue-700"
+            >
+              <i data-lucide="refresh-cw" class="h-3.5 w-3.5"></i>
+              <span>Retry</span>
+            </button>
+          </div>
+        `;
+        lucide.createIcons();
+        return;
+      }
+
       countEl.textContent = `${state.tripNotes.length} ${state.tripNotes.length === 1 ? "item" : "items"}`;
 
       if (state.tripNotes.length === 0) {
@@ -2089,9 +2391,7 @@
         closeBottomSheet();
         return;
       }
-      if (id === "receiptModal" && state.lightboxReceiptUrl) {
-        URL.revokeObjectURL(state.lightboxReceiptUrl);
-        state.lightboxReceiptUrl = null;
+      if (id === "receiptModal") {
         document.getElementById("receiptPreviewImg").src = "";
       }
       const el = document.getElementById(id);
@@ -2127,13 +2427,6 @@
       if (input) input.value = "";
     }
 
-    function clearExistingReceiptPreview() {
-      if (state.existingReceiptPreviewUrl) {
-        URL.revokeObjectURL(state.existingReceiptPreviewUrl);
-        state.existingReceiptPreviewUrl = null;
-      }
-    }
-
     function renderReceiptPreviewUI() {
       const box = document.getElementById("receiptPreviewBox");
       const thumb = document.getElementById("receiptThumbImg");
@@ -2150,10 +2443,10 @@
         const sizeKb = Math.max(1, Math.round(state.pendingReceiptFile.size / 1024));
         labelText = state.pendingReceiptFile.name || "New receipt photo";
         hintText = `Selected (${sizeKb} KB) • Compressed to JPEG on save`;
-      } else if (!state.removeExistingReceipt && state.existingReceiptPreviewUrl) {
-        previewSrc = state.existingReceiptPreviewUrl;
+      } else if (!state.removeExistingReceipt && state.existingReceiptPath) {
+        previewSrc = getReceiptPublicUrl(state.existingReceiptPath);
         labelText = "Saved receipt photo";
-        hintText = "Stored on this device • Replace or remove";
+        hintText = "Stored in Supabase receipts • Replace or remove";
       }
 
       if (previewSrc) {
@@ -2185,26 +2478,24 @@
         backdrop.classList.remove("flex");
         state.editingExpenseId = null;
         state.editingTripNoteId = null;
-        state.existingReceiptId = null;
+        state.existingReceiptPath = null;
         state.removeExistingReceipt = false;
         clearPendingReceiptPreview();
-        clearExistingReceiptPreview();
         renderReceiptPreviewUI();
       }, 250);
     }
 
-    async function openExpenseSheet(expense = null) {
+    function openExpenseSheet(expense = null) {
       const isEdit = Boolean(expense);
       state.editingExpenseId = isEdit ? expense.id : null;
-      state.existingReceiptId = isEdit && hasStoredReceipt(expense) ? expense.id : null;
+      state.existingReceiptPath = isEdit ? (expense.receipt_path || null) : null;
       state.removeExistingReceipt = false;
       clearPendingReceiptPreview();
-      clearExistingReceiptPreview();
 
       document.getElementById("addModalTitle").textContent = isEdit ? "Edit Expense" : "Log Expense";
       document.getElementById("addModalSubtitle").textContent = isEdit
         ? "Update details or delete entry"
-        : "Saved on this device";
+        : (db ? "Saved live to Supabase" : "Saved to offline cache");
 
       document.getElementById("addExpenseForm").classList.remove("hidden");
       document.getElementById("addTripInfoForm").classList.add("hidden");
@@ -2235,18 +2526,6 @@
       renderModificationHistory("expenseHistorySection", "expenseHistoryCount", "expenseHistoryList", isEdit ? expense : null);
       setExpenseFormLoading(false);
       openBottomSheet();
-
-      if (isEdit && state.existingReceiptId) {
-        try {
-          const rec = await getReceiptFromIdb(state.existingReceiptId);
-          if (rec && rec.blob && state.editingExpenseId === expense.id && !state.removeExistingReceipt) {
-            state.existingReceiptPreviewUrl = URL.createObjectURL(rec.blob);
-            renderReceiptPreviewUI();
-          }
-        } catch (err) {
-          console.warn("Could not load existing receipt thumbnail:", err);
-        }
-      }
     }
 
     function openTripNoteSheet(note = null) {
@@ -2257,7 +2536,7 @@
       document.getElementById("addModalTitle").textContent = isEdit ? "Edit Trip Note" : "Add Trip Note";
       document.getElementById("addModalSubtitle").textContent = isEdit
         ? "Update note or delete entry"
-        : "Saved on this device";
+        : (db ? "Saved live to Supabase" : "Saved to offline cache");
 
       document.getElementById("addExpenseForm").classList.add("hidden");
       document.getElementById("addTripInfoForm").classList.remove("hidden");
@@ -2301,13 +2580,34 @@
       return `"${str.replace(/"/g, '""')}"`;
     }
 
-    function exportExpensesCsv() {
+    async function exportExpensesCsv() {
       const exportBtn = document.getElementById("exportCsvBtn");
       if (exportBtn.disabled) return;
       exportBtn.disabled = true;
 
       try {
-        if (!state.expenses || state.expenses.length === 0) {
+        let rowsSource = state.expenses;
+
+        if (db) {
+          try {
+            const { data, error } = await db
+              .from("expenses")
+              .select("*")
+              .order("spent_at", { ascending: false });
+            if (!error && Array.isArray(data)) {
+              rowsSource = data.map(normalizeRecordHistory);
+              state.expenses = rowsSource;
+              sortExpensesDesc();
+              persistExpensesCache();
+              renderSummary();
+              renderExpenses();
+            }
+          } catch (err) {
+            console.warn("Using cached expenses for CSV export:", err);
+          }
+        }
+
+        if (!rowsSource || rowsSource.length === 0) {
           showToast("No expenses to export yet", "warning");
           return;
         }
@@ -2322,13 +2622,13 @@
           "Paid By",
           "Bill/UTR Ref",
           "Notes",
-          "Receipt Status",
+          "Receipt URL",
           "created_at",
           "updated_at",
           "last_change_summary"
         ];
 
-        const rows = state.expenses.map(e => [
+        const rows = rowsSource.map(e => [
           formatCsvDateTime(e.spent_at || e.created_at),
           e.title || "",
           e.amount ?? "",
@@ -2338,7 +2638,7 @@
           e.paid_by || "",
           e.bill_ref || "",
           e.notes || "",
-          hasStoredReceipt(e) ? "Stored on device (IndexedDB)" : "",
+          getReceiptPublicUrl(e.receipt_path) || "",
           e.created_at || "",
           e.updated_at || e.created_at || "",
           getLastChangeSummary(e)
@@ -2357,7 +2657,7 @@
         a.click();
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
-        showToast(`CSV exported (${state.expenses.length} ${state.expenses.length === 1 ? "entry" : "entries"})`);
+        showToast(`CSV exported (${rowsSource.length} ${rowsSource.length === 1 ? "entry" : "entries"})`);
       } finally {
         exportBtn.disabled = false;
       }
@@ -2371,16 +2671,8 @@
       btn.textContent = "Preparing backup...";
 
       try {
-        const receiptRecords = await getAllReceiptsFromIdb();
-        const receiptsMap = {};
-        for (const rec of receiptRecords) {
-          if (rec && rec.expenseId && rec.blob) {
-            try {
-              receiptsMap[rec.expenseId] = await blobToDataUrl(rec.blob);
-            } catch (err) {
-              console.warn("Skipped receipt during JSON export:", rec.expenseId, err);
-            }
-          }
+        if (db) {
+          await Promise.all([fetchExpenses(), fetchTripNotes()]);
         }
 
         const backupPayload = {
@@ -2389,8 +2681,7 @@
           exportedAt: new Date().toISOString(),
           budget: state.budget,
           expenses: state.expenses,
-          tripNotes: state.tripNotes,
-          receipts: receiptsMap
+          tripNotes: state.tripNotes
         };
 
         const jsonStr = JSON.stringify(backupPayload, null, 2);
@@ -2405,7 +2696,7 @@
         URL.revokeObjectURL(url);
 
         closeModal("jsonBackupModal");
-        showToast(`JSON backup exported (${state.expenses.length} expenses, ${Object.keys(receiptsMap).length} receipts)`);
+        showToast(`JSON backup exported (${state.expenses.length} expenses, ${state.tripNotes.length} notes)`);
       } catch (err) {
         console.error("JSON backup export failed:", err);
         showToast("Failed to export JSON backup", "error");
@@ -2431,10 +2722,9 @@
           ? parsed.tripNotes
           : (Array.isArray(parsed.trip_notes) ? parsed.trip_notes : []);
         const incomingBudget = Number(parsed.budget);
-        const incomingReceipts = parsed.receipts && typeof parsed.receipts === "object" ? parsed.receipts : {};
 
         const confirmed = window.confirm(
-          `Restore backup (${incomingExpenses.length} expenses, ${incomingNotes.length} trip notes)? This replaces your current on-device data.`
+          `Restore backup (${incomingExpenses.length} expenses, ${incomingNotes.length} trip notes)?${db ? " This will upsert entries into Supabase and update your local cache." : " This updates your local cache."}`
         );
         if (!confirmed) return;
 
@@ -2448,8 +2738,7 @@
           paid_by: item.paid_by || "Me",
           spent_at: item.spent_at || item.created_at || new Date().toISOString(),
           created_at: item.created_at || new Date().toISOString(),
-          has_receipt: Boolean(item.has_receipt || item.receipt_path || incomingReceipts[item.id]),
-          receipt_path: (item.has_receipt || item.receipt_path || incomingReceipts[item.id]) ? `idb:${item.id}` : null
+          receipt_path: (item.receipt_path && !String(item.receipt_path).startsWith("idb:")) ? item.receipt_path : null
         }));
 
         const normalizedNotes = incomingNotes.map(note => normalizeRecordHistory({
@@ -2461,36 +2750,41 @@
           created_at: note.created_at || new Date().toISOString()
         }));
 
-        let failedReceipts = 0;
-        let quotaHit = false;
-        try {
-          await clearReceiptsInIdb();
-        } catch (err) {
-          console.warn("Could not clear IndexedDB before import:", err);
-        }
-
-        for (const exp of normalizedExpenses) {
-          const dataUrl = incomingReceipts[exp.id];
-          if (dataUrl) {
-            try {
-              const blob = dataUrlToBlob(dataUrl);
-              await saveReceiptToIdb(exp.id, blob);
-              exp.has_receipt = true;
-              exp.receipt_path = `idb:${exp.id}`;
-            } catch (err) {
-              failedReceipts++;
-              if (isQuotaError(err)) quotaHit = true;
-              exp.has_receipt = false;
-              exp.receipt_path = null;
-            }
+        if (db) {
+          if (normalizedExpenses.length > 0) {
+            const dbExpenses = normalizedExpenses.map(e => ({
+              id: e.id,
+              title: e.title,
+              amount: Number(Number(e.amount).toFixed(2)),
+              category: e.category,
+              location: e.location || null,
+              payment_mode: e.payment_mode,
+              paid_by: e.paid_by,
+              bill_ref: e.bill_ref || null,
+              notes: e.notes || null,
+              receipt_path: e.receipt_path || null,
+              spent_at: e.spent_at,
+              created_at: e.created_at,
+              updated_at: e.updated_at,
+              history: e.history
+            }));
+            const { error: expErr } = await db.from("expenses").upsert(dbExpenses, { onConflict: "id" });
+            if (expErr) throw expErr;
           }
-        }
 
-        const expSave = saveArrayToStorage(STORAGE_KEYS.expenses, normalizedExpenses);
-        const notesSave = saveArrayToStorage(STORAGE_KEYS.notes, normalizedNotes);
-        if (!expSave.ok || !notesSave.ok) {
-          showToast("Storage quota exceeded while importing backup", "error");
-          return;
+          if (normalizedNotes.length > 0) {
+            const dbNotes = normalizedNotes.map(n => ({
+              id: n.id,
+              title: n.title,
+              tag: n.tag,
+              details: n.details || null,
+              created_at: n.created_at,
+              updated_at: n.updated_at,
+              history: n.history
+            }));
+            const { error: notesErr } = await db.from("trip_notes").upsert(dbNotes, { onConflict: "id" });
+            if (notesErr) throw notesErr;
+          }
         }
 
         if (Number.isFinite(incomingBudget) && incomingBudget > 0) {
@@ -2502,24 +2796,20 @@
         state.tripNotes = normalizedNotes;
         sortExpensesDesc();
         sortTripNotesDesc();
+        persistExpensesCache();
+        persistTripNotesCache();
         renderSummary();
         renderExpenses();
         renderTripInfo();
         closeModal("jsonBackupModal");
 
-        if (failedReceipts > 0) {
-          showToast(
-            quotaHit
-              ? `Backup imported, but ${failedReceipts} receipt(s) skipped (storage quota exceeded).`
-              : `Backup imported, but ${failedReceipts} receipt(s) could not be restored.`,
-            "warning"
-          );
-        } else {
-          showToast(`Restored ${normalizedExpenses.length} expenses & ${normalizedNotes.length} notes`);
+        if (db) {
+          await Promise.all([fetchExpenses(), fetchTripNotes()]);
         }
+        showToast(`Restored ${normalizedExpenses.length} expenses & ${normalizedNotes.length} notes`);
       } catch (err) {
         console.error("JSON backup import failed:", err);
-        showToast("Invalid backup file: " + (err?.message || "Could not parse JSON"), "error");
+        showToast("Backup restore failed: " + (err?.message || "Could not parse JSON"), "error");
       } finally {
         document.getElementById("importJsonInput").value = "";
       }
@@ -2562,8 +2852,13 @@
       searchInput.focus();
     });
 
-    // Click delegation on Expenses List (Clear Filters, View Bill, or Edit Expense)
-    document.getElementById("expensesList").addEventListener("click", async (e) => {
+    // Click delegation on Expenses List (Retry, Clear Filters, View Bill, or Edit Expense)
+    document.getElementById("expensesList").addEventListener("click", (e) => {
+      if (e.target.closest("#retryFetchExpensesBtn")) {
+        fetchExpenses();
+        return;
+      }
+
       if (e.target.closest("#clearFiltersBtn")) {
         state.selectedCategory = "All";
         state.searchQuery = "";
@@ -2580,31 +2875,18 @@
         e.stopPropagation();
         const expId = receiptBtn.getAttribute("data-view-receipt");
         const exp = state.expenses.find(item => item.id === expId);
-        if (!exp) return;
-
-        try {
-          const rec = await getReceiptFromIdb(exp.id);
-          if (!rec || !rec.blob) {
-            showToast("Receipt photo not found on this device", "warning");
-            return;
-          }
-
-          if (state.lightboxReceiptUrl) {
-            URL.revokeObjectURL(state.lightboxReceiptUrl);
-          }
-          const url = URL.createObjectURL(rec.blob);
-          state.lightboxReceiptUrl = url;
-
-          document.getElementById("receiptModalTitle").textContent = exp.title;
-          document.getElementById("receiptModalMeta").textContent =
-            `${formatINR(exp.amount)} • ${exp.payment_mode || "UPI"} • ${formatDateTime(exp.spent_at || exp.created_at)}`;
-          document.getElementById("receiptPreviewImg").src = url;
-          document.getElementById("receiptOpenOriginalLink").href = url;
-          openModal("receiptModal");
-        } catch (err) {
-          console.error("Failed to open receipt from IndexedDB:", err);
-          showToast("Could not load receipt photo", "error");
+        const receiptUrl = exp ? getReceiptPublicUrl(exp.receipt_path) : null;
+        if (!exp || !receiptUrl) {
+          showToast("Receipt URL unavailable", "warning");
+          return;
         }
+
+        document.getElementById("receiptModalTitle").textContent = exp.title;
+        document.getElementById("receiptModalMeta").textContent =
+          `${formatINR(exp.amount)} • ${exp.payment_mode || "UPI"} • ${formatDateTime(exp.spent_at || exp.created_at)}`;
+        document.getElementById("receiptPreviewImg").src = receiptUrl;
+        document.getElementById("receiptOpenOriginalLink").href = receiptUrl;
+        openModal("receiptModal");
         return;
       }
 
@@ -2656,8 +2938,13 @@
       }
     });
 
-    // Click delegation on Trip Info List (Copy, Links/Phones, or Edit Note)
+    // Click delegation on Trip Info List (Retry, Copy, Links/Phones, or Edit Note)
     document.getElementById("tripInfoList").addEventListener("click", (e) => {
+      if (e.target.closest("#retryFetchTripNotesBtn")) {
+        fetchTripNotes();
+        return;
+      }
+
       if (e.target.closest("[data-note-action]")) {
         e.stopPropagation();
         return;
@@ -2709,7 +2996,6 @@
 
     document.getElementById("removeReceiptBtn").addEventListener("click", () => {
       clearPendingReceiptPreview();
-      clearExistingReceiptPreview();
       state.removeExistingReceipt = true;
       renderReceiptPreviewUI();
     });
@@ -2761,12 +3047,11 @@
     });
 
     // =========================================================================
-    // Initial Render (localStorage + IndexedDB)
+    // Initial Render & Live Supabase Sync + Realtime
     // =========================================================================
     renderCategoryChips();
-    loadExpenses();
-    loadTripNotes();
     lucide.createIcons();
+    initSync();
   </script>
 </body>
 </html>
