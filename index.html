@@ -700,13 +700,12 @@
     // Supabase Configuration & Offline Cache Keys
     // =========================================================================
     const SUPABASE_URL = "https://aiczhzublrwzcpyelrog.supabase.co";
-    const SUPABASE_ANON_KEY = "YOUR_SUPABASE_ANON_KEY";
+    const SUPABASE_ANON_KEY = "sb_publishable_WUHBXHO-XF-mCHtusCHtcw_eXSdi_07";
 
     const isSupabaseConfigured =
       /^https?:\/\//i.test(SUPABASE_URL) &&
       typeof SUPABASE_ANON_KEY === "string" &&
-      SUPABASE_ANON_KEY.trim().length > 0 &&
-      SUPABASE_ANON_KEY !== "YOUR_SUPABASE_ANON_KEY";
+      SUPABASE_ANON_KEY.trim().length > 0;
 
     const db =
       window.supabase && isSupabaseConfigured
